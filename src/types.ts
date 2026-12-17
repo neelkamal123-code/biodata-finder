@@ -70,12 +70,14 @@ export interface AiAbbreviationItem {
 }
 
 export interface AiCandidateSummary {
-  overview: string;
-  educationSummary: string;
-  experienceSummary: string;
-  familySummary: string;
-  imageObservations: string;
-  abbreviations: AiAbbreviationItem[];
+  content?: string;
+  // Legacy multi-section fields kept optional for backwards compatibility with older saved summaries
+  overview?: string;
+  educationSummary?: string;
+  experienceSummary?: string;
+  familySummary?: string;
+  imageObservations?: string;
+  abbreviations?: AiAbbreviationItem[];
   generatedAt: string;
   model?: string;
 }

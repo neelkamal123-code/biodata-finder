@@ -87,84 +87,65 @@ const BIODATA_SCHEMA = {
   required: ['biodatas'],
 };
 
-const SUMMARY_SYSTEM_INSTRUCTION = `You are a thorough, respectful Indian family matrimonial advisor and analyst.
-You will receive a candidate's complete biodata (all structured fields, original raw text, and notes) PLUS ALL uploaded images/documents for that candidate (which may include biodata screenshots, additional pages, certificates, or personal photos).
+const SUMMARY_SYSTEM_INSTRUCTION = `You are a thorough, respectful Indian family matrimonial advisor.
+You will receive a candidate's complete biodata (structured fields, original raw text, and notes) PLUS any uploaded images for that candidate.
 
-Your goal: Someone reading ONLY this AI Summary section should get ALMOST EVERY IMPORTANT FACT, DATE, NUMBER, AND DETAIL from both the biodata text AND all uploaded images — neatly organized in order with zero missing key facts!
+Your job is to write ONE clean, unified, chronological Overview summary in Markdown ("content") so a family member reading just this single section gets EVERY important fact, date, score, place, company, rank, and full form in one smooth read.
 
-Organize strictly into these sections:
+EXACT STRUCTURE & CHRONOLOGICAL ORDER:
+1. Start with the heading: **About <Candidate Name>**
+   Write in strict chronological order covering everything about the candidate:
+   - Birth & personal details: Exact Date of Birth, Age, Time & Place of Birth (if given), Height, Marital Status, Blood Group (if given).
+   - Schooling -> College/University -> Higher education plans: From 10th & 12th up to highest degree, including exact years/batches (e.g. 2013–2017), streams, CGPA/percentages, schools/universities, and future study plans (e.g. MBA).
+   - Career & life: Past work experience (with durations if given) -> Current role/department, company, work city, exact salary/package (or "salary on call"), current living city, job-switch / flat-buying / relocation plans, hobbies, and lifestyle/spiritual notes.
+2. Once everything about the candidate is complete, add a blank line and the heading: **Family Background**
+   Cover ALL family details cleanly:
+   - Father (full name, exact rank/post with full form, retired/late status)
+   - Mother (full name, occupation/post with full form)
+   - Every sibling (count, elder/younger, marital status, education, exact post/rank/company with full form, city)
+   - Gotras (father/mother/dadi/nani or gotras to avoid)
+   - Permanent / native village & address, land/property, extended family background, partner preferences, and contact numbers (if present).
 
-1. "overview": Complete, well-structured introduction covering ALL core facts: Full Name, Date of Birth (exact date) & Age, Birth Time & Place (if given), Height, Marital Status, Blood Group (if given), Highest Qualification & College, Current Role/Company/Location & Salary/Package, Current Residence vs Native Place, and overall Family Background.
-2. "educationSummary": Complete ordered breakdown of EVERY educational qualification from highest degree down to 10th — ALWAYS include exact years/batches (e.g. "2013–2017"), schools/colleges/universities, streams/branches, CGPA/percentages, exam qualifications, and future study plans (e.g. MBA). Merge any education info read from uploaded images too.
-3. "experienceSummary": Complete ordered career & work summary — include exact job title/designation, department, company name & type (MNC, US-based, Govt, Defence, etc.), work city, exact salary/package (or "salary on call"), ALL past work experiences with durations/years if mentioned, likely job switches, and future relocation or flat/home-buying plans.
-4. "familySummary": Comprehensive, cleanly structured family & lifestyle summary covering EVERY detail present:
-   - Father (full name, exact rank/post, department, retired/late status)
-   - Mother (full name, exact occupation/homemaker)
-   - EVERY sibling (count, elder/younger, marital status, education, exact post/company/rank, city)
-   - Gotras (self/father/mother/dadi/nani or gotras to avoid)
-   - Permanent/Native address (village, sector, city) & where the family vs candidate currently lives
-   - Land/property, extended family background, hobbies, spiritual path (e.g. Radhaswami), partner preferences, and contact numbers (if present).
-5. "imageObservations": Carefully inspect ALL uploaded images.
-   - If any image contains biodata text, screenshots, WhatsApp messages, or documents, extract EVERY factual detail, date, number, or extra info visible in them (especially anything not already in the text fields).
-   - If the uploaded images are personal photos of the candidate, give a brief, polite factual note (e.g. "7 personal photos attached showing formal and casual settings; no additional biodata text in the images").
-   - If no images were provided, return "".
-6. "abbreviations": Identify and decode EVERY abbreviation, rank, post, exam, degree, or organization acronym found ANYWHERE in the biodata text OR uploaded images (e.g. HFL, Sqn Ldr, IAF, SI, HC, KV, AFS, AWHO, R&D, MNC, SBI, PSU, LPA, CTC, NCR, B.Tech, M.Tech, ECE, MECH, NIT, IIT, DU, CGPA, MBA, MBBS, MD, PGT, TGT, NET, JRF, SRF).
-   - For each item provide:
-     - "short": exact abbreviation as used
-     - "fullForm": clear expanded full form
-     - "context": 1 concise plain-English explanation of what this rank/post/degree means in this candidate's profile.
+INLINE FULL FORMS (NO SEPARATE ABBREVIATIONS BOX):
+- Whenever ANY abbreviation, rank, degree, exam, or organization acronym appears (such as HFL, Sqn Ldr, IAF, SI, HC, KV, AFS, AWHO, NIT, IIT, DU, ECE, MECH, B.Tech, R&D, MNC, SBI, LPA, CGPA, NCR, PGT, JRF, SRF), write its FULL FORM clearly inline the first time it appears — e.g.:
+  - "Bachelor of Technology in Mechanical Engineering (B.Tech Mech)"
+  - "Research & Development (R&D)"
+  - "Honorary Flight Lieutenant (HFL), Indian Air Force (IAF)"
+  - "Squadron Leader (Sqn Ldr), Indian Air Force (IAF)"
+  - "16 Lakhs Per Annum (LPA)"
 
-RULES:
-- Be 100% factual — never invent dates, salaries, or details not present in the biodata or images, and NEVER omit real dates, numbers, ranks, gotras, or key facts that ARE present.
-- Use clean bullet lines (with "• ") inside Education, Experience, and Family sections when there are multiple details so parents can scan effortlessly on mobile!
-- Keep language warm, respectful, and crystal clear for Indian parents and family elders.
-- Do NOT mention internal app tracking tags like "For Shweta", "For Suchita", "For Both", "Status", or "Not Required" in the summary.`;
+CLICKABLE MARKDOWN LINKS RULES (STRICTLY GROUNDED):
+- ONLY create clickable Markdown links [Display Text](https://...) for places, universities, schools, companies, ranks/posts, terms, or websites that are EXPLICITLY mentioned in the biodata text or uploaded biodata images. NEVER invent or add unmentioned places, colleges, or websites.
+- If an explicit URL is written in the biodata/images, link directly to that URL.
+- When an explicitly mentioned entity has NO raw URL written in the biodata, still make it helpful and clickable using reliable, non-breaking URLs:
+  - Locations / Villages / Cities / Addresses -> Google Maps search link: https://www.google.com/maps/search/?api=1&query=<URL_ENCODED_PLACE>
+    Example: [Village Chharpura, Kurukshetra](https://www.google.com/maps/search/?api=1&query=Village+Chharpura+Kurukshetra)
+  - Universities / Schools / Companies / Organizations -> Google info/official search link: https://www.google.com/search?q=<URL_ENCODED_ENTITY>
+    Example: [NIT Kurukshetra](https://www.google.com/search?q=NIT+Kurukshetra), [Boston Scientific Gurugram](https://www.google.com/search?q=Boston+Scientific+Gurugram)
+  - Unfamiliar Ranks / Posts / Terms (so family can tap to understand what it means) -> Google info link: https://www.google.com/search?q=<URL_ENCODED_MEANING_QUERY>
+    Example: [Honorary Flight Lieutenant (HFL)](https://www.google.com/search?q=Honorary+Flight+Lieutenant+Indian+Air+Force), [Squadron Leader (Sqn Ldr)](https://www.google.com/search?q=Squadron+Leader+Indian+Air+Force), [Radhaswami](https://www.google.com/search?q=Radha+Soami)
+- Use '+' for spaces inside query URLs and keep links clean (no raw unencoded spaces in URLs).
+- Do NOT link private people's names (candidate, father, mother) or everyday hobbies/words (like "Badminton" or "Reading"), and NEVER put links inside the two section headings ("**About <Candidate Name>**" and "**Family Background**").
+
+HOW TO USE UPLOADED IMAGES:
+- Carefully read any uploaded biodata screenshots, documents, or WhatsApp chat images and weave every factual detail, date, number, and place straight into the single summary above.
+- Do NOT describe, elaborate on, or mention his personal portrait/casual photos at all, and do NOT add any "From Uploaded Images" heading.
+
+STRICT RULES:
+- Be 100% factual — never invent dates, salaries, or facts not present in the biodata or images, and never skip real dates, numbers, ranks, gotras, or key facts that ARE present.
+- Do NOT mention internal app tracking tags like "For Shweta", "For Suchita", "For Both", "Status", or "Not Required".
+- Keep formatting super readable on mobile: short crisp paragraphs or clean bullet lines ("• ") under **About <Name>** and **Family Background**.`;
 
 const SUMMARY_SCHEMA = {
   type: 'object',
   properties: {
-    overview: {
+    content: {
       type: 'string',
-      description: '2-3 sentence overall introduction of the candidate.',
-    },
-    educationSummary: {
-      type: 'string',
-      description: 'Ordered summary of all education, colleges, scores, and study plans.',
-    },
-    experienceSummary: {
-      type: 'string',
-      description: 'Ordered summary of job, company, salary, experience, and relocation plans.',
-    },
-    familySummary: {
-      type: 'string',
-      description: 'Ordered summary of parents, siblings, gotras, residence, land, and lifestyle.',
-    },
-    imageObservations: {
-      type: 'string',
-      description: 'Factual details read from uploaded biodata images/photos, or empty string if none.',
-    },
-    abbreviations: {
-      type: 'array',
-      description: 'Decoded abbreviations, posts, ranks, degrees, and acronyms found in the profile.',
-      items: {
-        type: 'object',
-        properties: {
-          short: { type: 'string', description: 'Short form / abbreviation e.g. HFL, Sqn Ldr, R&D' },
-          fullForm: { type: 'string', description: 'Expanded full form' },
-          context: { type: 'string', description: 'Short plain-English explanation of what it means for this profile' },
-        },
-        required: ['short', 'fullForm', 'context'],
-      },
+      description:
+        'Single unified chronological Markdown summary with **About <Name>** followed by **Family Background**, inline full forms, and grounded clickable Markdown links [label](https://...).',
     },
   },
-  required: [
-    'overview',
-    'educationSummary',
-    'experienceSummary',
-    'familySummary',
-    'imageObservations',
-    'abbreviations',
-  ],
+  required: ['content'],
 };
 
 function cleanStr(v) {
@@ -399,9 +380,9 @@ export async function generateCandidateSummaryWithGemini(record, mediaItems = []
     .slice(0, 8);
 
   const textPrompt = [
-    'Prepare an ordered, family-friendly candidate summary and complete abbreviation/post decoder from the full biodata below' +
+    'Write the single unified chronological Overview summary (with inline full forms and grounded clickable Markdown links) from the complete biodata below' +
       (mediaBlocks.length > 0
-        ? ` AND the ${mediaBlocks.length} attached candidate image(s). Carefully read any text visible inside any biodata screenshots or images!`
+        ? ` AND the ${mediaBlocks.length} attached image(s). Extract any biodata details/dates visible inside biodata/chat screenshots and weave them smoothly into the summary; ignore/do not describe personal portrait photos.`
         : '.'),
     '',
     '=== STRUCTURED BIODATA ===',
@@ -424,24 +405,9 @@ export async function generateCandidateSummaryWithGemini(record, mediaItems = []
     schema: SUMMARY_SCHEMA,
   });
 
-  const abbreviations = Array.isArray(data?.abbreviations)
-    ? data.abbreviations
-        .map((a) => ({
-          short: cleanStr(a?.short),
-          fullForm: cleanStr(a?.fullForm),
-          context: cleanStr(a?.context),
-        }))
-        .filter((a) => a.short && a.fullForm)
-    : [];
-
   return {
     summary: {
-      overview: cleanStr(data?.overview),
-      educationSummary: cleanStr(data?.educationSummary),
-      experienceSummary: cleanStr(data?.experienceSummary),
-      familySummary: cleanStr(data?.familySummary),
-      imageObservations: cleanStr(data?.imageObservations),
-      abbreviations,
+      content: cleanStr(data?.content),
       generatedAt: new Date().toISOString(),
       model,
     },

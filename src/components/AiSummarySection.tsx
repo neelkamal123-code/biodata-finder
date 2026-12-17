@@ -6,24 +6,31 @@ import {
   Save,
   Eye,
   EyeOff,
-  Plus,
   Trash2,
   RefreshCw,
-  BookOpen,
-  GraduationCap,
-  Briefcase,
-  Users,
-  Image as ImageIcon,
-  FileText,
+  ExternalLink,
 } from 'lucide-react';
 import { api } from '../api';
-import type { AiAbbreviationItem, AiCandidateSummary, BiodataRecord } from '../types';
+import type { AiCandidateSummary, BiodataRecord } from '../types';
 
 interface AiSummarySectionProps {
   record: BiodataRecord;
   isAdmin: boolean;
   onUpdated: (record: BiodataRecord, toastMsg?: string) => void;
   onToast: (msg: string) => void;
+}
+
+function getUnifiedSummaryText(s: AiCandidateSummary | null | undefined): string {
+  if (!s) return '';
+  if (s.content && s.content.trim()) return s.content.trim();
+
+  // Graceful fallback for any legacy multi-section summary stored earlier
+  const parts: string[] = [];
+  if (s.overview) parts.push(s.overview.trim());
+  if (s.educationSummary) parts.push(`**Education**\n${s.educationSummary.trim()}`);
+  if (s.experienceSummary) parts.push(`**Career & Experience**\n${s.experienceSummary.trim()}`);
+  if (s.familySummary) parts.push(`**Family Background**\n${s.familySummary.trim()}`);
+  return parts.join('\n\n');
 }
 
 export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
@@ -37,31 +44,33 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
   const [toggling, setToggling] = useState(false);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<AiCandidateSummary | null>(null);
+  const [draftText, setDraftText] = useState('');
 
   const summary = record.aiSummary || null;
+  const unifiedText = getUnifiedSummaryText(summary);
+  const hasSummary = Boolean(unifiedText);
   const visibleToFamily = Boolean(record.aiSummaryVisibleToFamily);
   const photoCount = record.photos?.length || 0;
 
   useEffect(() => {
     setEditing(false);
     setError(null);
-    setDraft(record.aiSummary ? cloneSummary(record.aiSummary) : null);
+    setDraftText(getUnifiedSummaryText(record.aiSummary));
   }, [record.id, record.aiSummary]);
 
-  // Family viewers ONLY see this section if Admin has generated a summary AND turned ON "Show to Family"
+  // Family viewers ONLY see this section when Admin has generated it AND turned ON "Show to Family"
   if (!isAdmin) {
-    if (!visibleToFamily || !summary) return null;
+    if (!visibleToFamily || !hasSummary) return null;
     return (
-      <section className="rounded-2xl border border-indigo-200/90 bg-gradient-to-b from-indigo-50/60 to-white overflow-hidden shadow-2xs">
+      <section className="rounded-2xl border border-indigo-200/90 bg-gradient-to-b from-indigo-50/50 to-white overflow-hidden shadow-2xs">
         <div className="px-4 py-3 border-b border-indigo-100 bg-indigo-50/70 flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
           <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900">
-            Profile Summary &amp; Decoded Terms
+            Profile Overview
           </h3>
         </div>
         <div className="p-4">
-          <OrderedSummaryContent summary={summary} />
+          <RichSummaryContent text={unifiedText} />
         </div>
       </section>
     );
@@ -77,7 +86,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
       onUpdated(
         res.record,
         res.imagesAnalyzed > 0
-          ? `AI Summary ready (analyzed biodata + ${res.imagesAnalyzed} photo${res.imagesAnalyzed === 1 ? '' : 's'})`
+          ? `AI Summary ready (used biodata + ${res.imagesAnalyzed} image${res.imagesAnalyzed === 1 ? '' : 's'})`
           : 'AI Summary generated — review & toggle "Show to Family" when ready'
       );
     } catch (err) {
@@ -90,7 +99,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
   };
 
   const handleToggleFamilyVisibility = async () => {
-    if (!summary || toggling) return;
+    if (!hasSummary || toggling) return;
     const next = !visibleToFamily;
     setToggling(true);
     setError(null);
@@ -108,26 +117,21 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
   };
 
   const handleSaveEdit = async () => {
-    if (!draft || saving) return;
+    if (saving) return;
+    const trimmed = draftText.trim();
+    if (!trimmed) {
+      setError('Summary cannot be empty. Use Delete if you want to remove it.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      const cleaned: AiCandidateSummary = {
-        ...draft,
-        overview: draft.overview.trim(),
-        educationSummary: draft.educationSummary.trim(),
-        experienceSummary: draft.experienceSummary.trim(),
-        familySummary: draft.familySummary.trim(),
-        imageObservations: draft.imageObservations.trim(),
-        abbreviations: draft.abbreviations
-          .map((a) => ({
-            short: a.short.trim(),
-            fullForm: a.fullForm.trim(),
-            context: a.context.trim(),
-          }))
-          .filter((a) => a.short && a.fullForm),
+      const nextSummary: AiCandidateSummary = {
+        content: trimmed,
+        generatedAt: summary?.generatedAt || new Date().toISOString(),
+        model: summary?.model,
       };
-      const res = await api.updateBiodata(record.id, { aiSummary: cleaned });
+      const res = await api.updateBiodata(record.id, { aiSummary: nextSummary });
       setEditing(false);
       onUpdated(res.record, 'AI Summary updated');
     } catch (err) {
@@ -153,38 +157,6 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
     }
   };
 
-  const updateAbbrev = (idx: number, field: keyof AiAbbreviationItem, value: string) => {
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const next = prev.abbreviations.map((item, i) =>
-        i === idx ? { ...item, [field]: value } : item
-      );
-      return { ...prev, abbreviations: next };
-    });
-  };
-
-  const addAbbrevRow = () => {
-    setDraft((prev) =>
-      prev
-        ? {
-            ...prev,
-            abbreviations: [...prev.abbreviations, { short: '', fullForm: '', context: '' }],
-          }
-        : prev
-    );
-  };
-
-  const removeAbbrevRow = (idx: number) => {
-    setDraft((prev) =>
-      prev
-        ? {
-            ...prev,
-            abbreviations: prev.abbreviations.filter((_, i) => i !== idx),
-          }
-        : prev
-    );
-  };
-
   return (
     <section className="rounded-2xl border border-indigo-200 bg-white overflow-hidden shadow-2xs">
       {/* Header Bar */}
@@ -192,9 +164,9 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
           <span className="text-xs font-bold uppercase tracking-wider text-indigo-900">
-            AI Summary &amp; Abbreviations
+            AI Summary
           </span>
-          {summary && (
+          {hasSummary && (
             <span
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
                 visibleToFamily
@@ -217,7 +189,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
 
         {/* Admin Actions */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          {summary && !editing && (
+          {hasSummary && !editing && (
             <>
               <button
                 type="button"
@@ -242,7 +214,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setDraft(cloneSummary(summary));
+                  setDraftText(unifiedText);
                   setEditing(true);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
@@ -261,16 +233,16 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
             >
               {generating ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : summary ? (
+              ) : hasSummary ? (
                 <RefreshCw className="w-3.5 h-3.5" />
               ) : (
                 <Sparkles className="w-3.5 h-3.5" />
               )}
               {generating
                 ? photoCount > 0
-                  ? `Reading Biodata & ${photoCount} Photo${photoCount === 1 ? '' : 's'}...`
+                  ? `Reading Biodata & ${photoCount} Image${photoCount === 1 ? '' : 's'}...`
                   : 'Generating...'
-                : summary
+                : hasSummary
                 ? 'Regenerate'
                 : 'Generate AI Summary'}
             </button>
@@ -286,19 +258,16 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
           </div>
         )}
 
-        {!summary ? (
+        {!hasSummary ? (
           <div className="text-xs text-slate-600 leading-relaxed">
-            Click <strong>Generate AI Summary</strong> to read the entire biodata
-            {photoCount > 0
-              ? ` and all ${photoCount} uploaded photo${photoCount === 1 ? '' : 's'}`
-              : ''}{' '}
-            with Gemini AI. It will prepare an ordered summary (Education, Experience, Family,
-            Image notes) and decode all abbreviations &amp; posts (like HFL, Sqn Ldr, SI, R&amp;D,
-            NIT). You can edit it before turning on <strong>Show to Family</strong>.
+            Click <strong>Generate AI Summary</strong> to prepare one chronological overview
+            (About him → Family Background) with full forms, dates, and clickable links for
+            mentioned locations, universities, companies, and posts. You can edit it before
+            turning on <strong>Show to Family</strong>.
           </div>
-        ) : editing && draft ? (
+        ) : editing ? (
           <div className="space-y-3">
-            <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+            <div className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex-wrap">
               <span className="text-xs font-bold text-amber-900">Editing AI Summary</span>
               <div className="flex items-center gap-2">
                 <button
@@ -333,203 +302,138 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
               </div>
             </div>
 
-            <SummaryTextArea
-              label="1. Overview"
-              value={draft.overview}
-              onChange={(v) => setDraft({ ...draft, overview: v })}
-              rows={2}
+            <textarea
+              rows={12}
+              value={draftText}
+              onChange={(e) => setDraftText(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 leading-relaxed focus:outline-none focus:border-indigo-500"
             />
-            <SummaryTextArea
-              label="2. Education Summary"
-              value={draft.educationSummary}
-              onChange={(v) => setDraft({ ...draft, educationSummary: v })}
-              rows={2}
-            />
-            <SummaryTextArea
-              label="3. Career & Experience Summary"
-              value={draft.experienceSummary}
-              onChange={(v) => setDraft({ ...draft, experienceSummary: v })}
-              rows={2}
-            />
-            <SummaryTextArea
-              label="4. Family & Background Summary"
-              value={draft.familySummary}
-              onChange={(v) => setDraft({ ...draft, familySummary: v })}
-              rows={2}
-            />
-            <SummaryTextArea
-              label="5. Notes from Uploaded Images (optional)"
-              value={draft.imageObservations}
-              onChange={(v) => setDraft({ ...draft, imageObservations: v })}
-              rows={2}
-            />
-
-            {/* Editable Abbreviations Table */}
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-700">
-                  6. Decoded Abbreviations &amp; Posts
-                </label>
-                <button
-                  type="button"
-                  onClick={addAbbrevRow}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Add Term
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {draft.abbreviations.map((ab, idx) => (
-                  <div
-                    key={idx}
-                    className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
-                  >
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={ab.short}
-                        onChange={(e) => updateAbbrev(idx, 'short', e.target.value)}
-                        placeholder="Short (e.g. HFL)"
-                        className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
-                      />
-                      <input
-                        type="text"
-                        value={ab.fullForm}
-                        onChange={(e) => updateAbbrev(idx, 'fullForm', e.target.value)}
-                        placeholder="Full form"
-                        className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removeAbbrevRow(idx)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                        aria-label="Remove abbreviation"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      value={ab.context}
-                      onChange={(e) => updateAbbrev(idx, 'context', e.target.value)}
-                      placeholder="Plain-English explanation for family"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
+            <p className="text-[11px] text-slate-500">
+              Formatting supported: <code className="bg-slate-100 px-1 rounded">**bold**</code>,
+              bullet lines starting with <code className="bg-slate-100 px-1 rounded">• </code>, and
+              clickable links{' '}
+              <code className="bg-slate-100 px-1 rounded">[Label](https://...)</code>.
+            </p>
           </div>
         ) : (
-          <OrderedSummaryContent summary={summary} />
+          <RichSummaryContent text={unifiedText} />
         )}
       </div>
     </section>
   );
 };
 
-function cloneSummary(s: AiCandidateSummary): AiCandidateSummary {
-  return {
-    ...s,
-    abbreviations: (s.abbreviations || []).map((a) => ({ ...a })),
-  };
+/* ============================================================================
+ * SAFE MARKDOWN-LITE RENDERER (Bold, Headings, Bullets, and Clickable HTTPS Links)
+ * ========================================================================== */
+
+function renderInlineTokens(line: string, keyPrefix: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  // Matches [Link Label](https://...) OR **bold text**
+  const tokenRegex = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let partIdx = 0;
+
+  while ((match = tokenRegex.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(line.slice(lastIndex, match.index));
+    }
+
+    if (match[1] && match[2]) {
+      const label = match[1];
+      const href = match[2];
+      nodes.push(
+        <a
+          key={`${keyPrefix}-link-${partIdx++}`}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-baseline gap-0.5 font-medium text-indigo-700 underline decoration-indigo-300 underline-offset-2 hover:text-indigo-900 hover:decoration-indigo-600 break-words"
+        >
+          <span>{label}</span>
+          <ExternalLink className="w-3 h-3 inline shrink-0 translate-y-[1px] opacity-75" />
+        </a>
+      );
+    } else if (match[3]) {
+      nodes.push(
+        <strong key={`${keyPrefix}-b-${partIdx++}`} className="font-semibold text-slate-900">
+          {match[3]}
+        </strong>
+      );
+    }
+
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < line.length) {
+    nodes.push(line.slice(lastIndex));
+  }
+
+  return nodes;
 }
 
-const SummaryTextArea: React.FC<{
-  label: string;
-  value: string;
-  onChange: (val: string) => void;
-  rows?: number;
-}> = ({ label, value, onChange, rows = 2 }) => (
-  <div>
-    <label className="block text-xs font-semibold text-slate-600 mb-1">{label}</label>
-    <textarea
-      rows={rows}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
-    />
-  </div>
-);
+const RichSummaryContent: React.FC<{ text: string }> = ({ text }) => {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const elements: React.ReactNode[] = [];
+  let bulletBuffer: string[] = [];
 
-const OrderedSummaryContent: React.FC<{ summary: AiCandidateSummary }> = ({ summary }) => (
-  <div className="space-y-3 text-sm text-slate-800">
-    {summary.overview && (
-      <div className="rounded-xl bg-indigo-50/50 border border-indigo-100 p-3 space-y-1">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
-          <FileText className="w-3.5 h-3.5" /> 1. Overview
-        </div>
-        <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">{summary.overview}</p>
-      </div>
-    )}
+  const flushBullets = (key: string) => {
+    if (bulletBuffer.length === 0) return;
+    elements.push(
+      <ul key={key} className="space-y-1.5 pl-4 list-disc marker:text-indigo-400">
+        {bulletBuffer.map((item, i) => (
+          <li key={i} className="text-sm text-slate-800 leading-relaxed">
+            {renderInlineTokens(item, `${key}-li-${i}`)}
+          </li>
+        ))}
+      </ul>
+    );
+    bulletBuffer = [];
+  };
 
-    {summary.educationSummary && (
-      <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3 space-y-1">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-          <GraduationCap className="w-3.5 h-3.5 text-indigo-600" /> 2. Education
-        </div>
-        <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
-          {summary.educationSummary}
-        </p>
-      </div>
-    )}
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushBullets(`ul-${idx}`);
+      return;
+    }
 
-    {summary.experienceSummary && (
-      <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3 space-y-1">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-          <Briefcase className="w-3.5 h-3.5 text-indigo-600" /> 3. Career &amp; Experience
-        </div>
-        <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
-          {summary.experienceSummary}
-        </p>
-      </div>
-    )}
+    // Bullet item ("• ", "- ", "* ")
+    const bulletMatch = line.match(/^(?:•|-|\*)\s+(.+)$/);
+    if (bulletMatch) {
+      bulletBuffer.push(bulletMatch[1]);
+      return;
+    }
 
-    {summary.familySummary && (
-      <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3 space-y-1">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-          <Users className="w-3.5 h-3.5 text-indigo-600" /> 4. Family &amp; Background
-        </div>
-        <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
-          {summary.familySummary}
-        </p>
-      </div>
-    )}
+    flushBullets(`ul-before-${idx}`);
 
-    {summary.imageObservations && (
-      <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3 space-y-1">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-          <ImageIcon className="w-3.5 h-3.5 text-indigo-600" /> 5. From Uploaded Images
-        </div>
-        <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
-          {summary.imageObservations}
-        </p>
-      </div>
-    )}
+    // Section heading line ("### Heading" or standalone "**About ...**" / "**Family Background**")
+    const mdHeading = line.match(/^#{1,3}\s+(.+)$/);
+    const standaloneBold = line.match(/^\*\*([^*]+)\*\*:?$/);
+    if (mdHeading || standaloneBold) {
+      const headingText = (mdHeading ? mdHeading[1] : standaloneBold![1]).replace(/\*\*/g, '').trim();
+      elements.push(
+        <h4
+          key={`h-${idx}`}
+          className={`text-xs font-bold uppercase tracking-wider text-indigo-800 ${
+            elements.length > 0 ? 'pt-3 mt-1 border-t border-slate-100' : ''
+          }`}
+        >
+          {headingText}
+        </h4>
+      );
+      return;
+    }
 
-    {summary.abbreviations && summary.abbreviations.length > 0 && (
-      <div className="rounded-xl bg-amber-50/60 border border-amber-200/80 p-3 space-y-2">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
-          <BookOpen className="w-3.5 h-3.5 text-amber-700" /> Abbreviations &amp; Posts Explained
-        </div>
-        <div className="space-y-2">
-          {summary.abbreviations.map((ab, idx) => (
-            <div
-              key={idx}
-              className="rounded-lg bg-white/90 border border-amber-200/60 px-3 py-2 text-xs space-y-0.5"
-            >
-              <div className="flex items-baseline gap-1.5 flex-wrap">
-                <span className="font-bold text-indigo-800 bg-indigo-50 px-1.5 py-0.5 rounded">
-                  {ab.short}
-                </span>
-                <span className="font-semibold text-slate-900">{ab.fullForm}</span>
-              </div>
-              {ab.context && <p className="text-slate-600 leading-snug">{ab.context}</p>}
-            </div>
-          ))}
-        </div>
-      </div>
-    )}
-  </div>
-);
+    elements.push(
+      <p key={`p-${idx}`} className="text-sm text-slate-800 leading-relaxed">
+        {renderInlineTokens(line, `p-${idx}`)}
+      </p>
+    );
+  });
+
+  flushBullets('ul-end');
+
+  return <div className="space-y-2 break-words">{elements}</div>;
+};
