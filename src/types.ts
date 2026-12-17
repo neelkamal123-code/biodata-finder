@@ -1,0 +1,181 @@
+export type UserRole = 'admin' | 'viewer' | 'none';
+
+export type TrackingStatus =
+  | 'New'
+  | 'Reviewed'
+  | 'Contacted (Our Side)'
+  | 'In Talks (Both Sides)'
+  | 'Agreed'
+  | 'Not Required';
+
+export type ForPerson = 'Both' | 'Shweta' | 'Suchita';
+
+export type PlatformKey = 'linkedin' | 'facebook' | 'instagram' | 'google';
+
+export interface GroomPhoto {
+  id: string;
+  caption?: string;
+  uploadedAt: string;
+}
+
+export interface ProfileLinks {
+  linkedin: string;
+  facebook: string;
+  instagram: string;
+  google: string;
+}
+
+export interface SearchCandidate {
+  title: string;
+  url: string;
+  snippet: string;
+  source: string;
+  platform: PlatformKey;
+  score: number;
+  confidence: 'high' | 'medium' | 'low';
+  matchedSignals: string[];
+}
+
+export interface SmartQueryItem {
+  label: string;
+  query: string;
+  url: string;
+}
+
+export interface SmartQueriesResponse {
+  context: {
+    displayName: string;
+    cleanName: string;
+    firstName: string;
+    lastName: string;
+    careerTokens: string[];
+    cityHints: string[];
+  };
+  linkedin: SmartQueryItem[];
+  google: SmartQueryItem[];
+  facebook: SmartQueryItem[];
+  instagram: SmartQueryItem[];
+}
+
+export interface StatusHistoryEntry {
+  status: TrackingStatus;
+  at: string;
+  note: string;
+}
+
+export interface BiodataRecord {
+  id: string;
+  name: string;
+  gender: string;
+  dob: string;
+  age: number | null;
+  pob: string;
+  tob: string;
+  height: string;
+  maritalStatus: string;
+  education: string;
+  workExperience: string;
+  salary?: string;
+  father: string;
+  mother: string;
+  sibling: string;
+  preference: string;
+  gotrasToAvoid: string;
+  address: string;
+  mobile: string;
+  moreInfo?: string;
+  forPerson: ForPerson;
+  status: TrackingStatus;
+  notes: string;
+  profiles: ProfileLinks;
+  photos: GroomPhoto[];
+  discoveredCandidates: Record<PlatformKey, SearchCandidate[]>;
+  lastSearchedAt: string | null;
+  rawText: string;
+  createdAt: string;
+  updatedAt: string;
+  statusHistory: StatusHistoryEntry[];
+}
+
+export interface ParsedBiodataDraft {
+  name: string;
+  gender: string;
+  dob: string;
+  age: number | null;
+  pob: string;
+  tob: string;
+  height: string;
+  maritalStatus: string;
+  education: string;
+  workExperience: string;
+  salary: string;
+  father: string;
+  mother: string;
+  sibling: string;
+  preference: string;
+  gotrasToAvoid: string;
+  address: string;
+  mobile: string;
+  moreInfo: string;
+  rawText: string;
+}
+
+export interface SummaryStats {
+  total: number;
+  newCount: number;
+  reviewed: number;
+  contacted: number;
+  inTalks: number;
+  agreed: number;
+  notRequired: number;
+  missingProfiles: number;
+}
+
+export interface LabeledItem {
+  label: string;
+  value: string;
+}
+
+export interface FamilyBiodata {
+  id: string;
+  title: string;
+  name: string;
+  tagline: string;
+  dob: string;
+  age: number | null;
+  pob: string;
+  tob: string;
+  height: string;
+  maritalStatus: string;
+  educationItems: LabeledItem[];
+  qualifications: string;
+  careerItems: LabeledItem[];
+  father: string;
+  mother: string;
+  siblingItems: LabeledItem[];
+  gotras: string;
+  hobbies: string;
+  preferences: string;
+  address: string;
+  nativePlace: string;
+  contact: string;
+  moreInfo: string;
+  photos?: GroomPhoto[];
+  updatedAt: string;
+}
+
+export interface SyncConfig {
+  account: string;
+  folderId: string;
+  folderName: string;
+  folderUrl: string;
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  autoSync: boolean;
+  appsScriptWebhookUrl: string;
+  lastSyncedAt: string | null;
+  lastSyncStatus: 'ok' | 'error' | null;
+  lastSyncError: string | null;
+}
+
+
