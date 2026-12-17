@@ -934,19 +934,24 @@ export default async function handler(req: Request, context: Context): Promise<R
         );
       }
       try {
-        const mediaItems: { base64: string; mimeType: string }[] = [];
-        for (const ph of (current.photos || []).slice(0, 8)) {
-          if (!ph?.id) continue;
-          try {
-            const entry = await photoStore().getWithMetadata(ph.id, { type: 'arrayBuffer' });
-            if (!entry?.data) continue;
-            const mimeType = (entry.metadata as any)?.contentType || 'image/jpeg';
-            const base64 = Buffer.from(entry.data).toString('base64');
-            mediaItems.push({ base64, mimeType });
-          } catch {
-            // skip unreadable photo
-          }
-        }
+        // Fetch all uploaded photos from Netlify Blobs in parallel (fast!)
+        const photoTargets = (current.photos || []).slice(0, 8).filter((ph: any) => ph?.id);
+        const fetched = await Promise.all(
+          photoTargets.map(async (ph: any) => {
+            try {
+              const entry = await photoStore().getWithMetadata(ph.id, { type: 'arrayBuffer' });
+              if (!entry?.data) return null;
+              const mimeType = (entry.metadata as any)?.contentType || 'image/jpeg';
+              const base64 = Buffer.from(entry.data).toString('base64');
+              return { base64, mimeType };
+            } catch {
+              return null;
+            }
+          })
+        );
+        const mediaItems = fetched.filter(
+          (x): x is { base64: string; mimeType: string } => x !== null
+        );
 
         const result = await generateCandidateSummaryWithGemini(current, mediaItems, {
           apiKey,

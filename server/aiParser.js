@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { calculateAge, parseBiodataText, splitBulkBiodatas } from './parser.js';
 
-const DEFAULT_MODEL = 'gemini-4-hydrogen';
+const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 const PARSE_SYSTEM_INSTRUCTION = `You are an expert Indian matrimonial biodata organizer and OCR parser.
@@ -21,7 +21,7 @@ STRICT PLACEHOLDER RULES:
    - Example: "R&D, Boston Scientific (Gurugram)"
    - Example: "Team Lead, Texas Instruments (Bangalore)"
 9. "salary": ALWAYS extract any salary / package / CTC / LPA into "salary" ONLY, formatted cleanly (e.g. "16 LPA", "25 LPA", "Good package (on call)"). Never leave salary buried inside "workExperience".
-10. "father" & "mother": Translate casual Hinglish cleanly (e.g. "Aunty homemaker" -> mother: "Homemaker").
+10. "father" & "mother": Translate casual Hinglish cleanly (e.g. "Aunty homemaker" -> mother: "Homemaker"). Always preserve military/defence/police/govt ranks and titles like "HFL", "Col.", "SI", "Prof.", "Dr.", "Retd.".
 11. "sibling": Clear summary of all siblings including marital status & profession (e.g. "No siblings" or "2 married elder sisters — (1) MBA, Chief Manager, SBI Delhi; (2) M.Sc Physics DU, Sqn Ldr, IAF").
 12. "gotrasToAvoid": Organize gotras neatly (e.g. "Father: Kajal; Mother: Sraw; Dadi: Panjeta" or "Chhikara, Dalal, Dhaiya").
 13. "address": Combine native village, family residence, and candidate's current living city neatly (e.g. "Native: Village Chharpura, Kurukshetra (Family in Kurukshetra); Currently living in Noida").
@@ -266,6 +266,7 @@ async function runStructuredInteraction({ apiKey, model, systemInstruction, inpu
       }
       return { data: JSON.parse(text), model: m };
     } catch (err) {
+      console.error(`[aiParser] Model ${m} failed:`, err?.status || '', err?.message || err);
       lastErr = err;
     }
   }
