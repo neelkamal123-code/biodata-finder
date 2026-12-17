@@ -460,7 +460,7 @@ const OrderedSummaryContent: React.FC<{ summary: AiCandidateSummary }> = ({ summ
         <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
           <FileText className="w-3.5 h-3.5" /> 1. Overview
         </div>
-        <p className="text-sm text-slate-800 leading-relaxed">{summary.overview}</p>
+        <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">{summary.overview}</p>
       </div>
     )}
 
