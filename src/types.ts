@@ -63,6 +63,23 @@ export interface StatusHistoryEntry {
   note: string;
 }
 
+export interface AiAbbreviationItem {
+  short: string;
+  fullForm: string;
+  context: string;
+}
+
+export interface AiCandidateSummary {
+  overview: string;
+  educationSummary: string;
+  experienceSummary: string;
+  familySummary: string;
+  imageObservations: string;
+  abbreviations: AiAbbreviationItem[];
+  generatedAt: string;
+  model?: string;
+}
+
 export interface BiodataRecord {
   id: string;
   name: string;
@@ -87,6 +104,8 @@ export interface BiodataRecord {
   forPerson: ForPerson;
   status: TrackingStatus;
   notes: string;
+  aiSummary?: AiCandidateSummary | null;
+  aiSummaryVisibleToFamily?: boolean;
   profiles: ProfileLinks;
   photos: GroomPhoto[];
   discoveredCandidates: Record<PlatformKey, SearchCandidate[]>;

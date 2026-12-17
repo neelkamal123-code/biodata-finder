@@ -592,6 +592,9 @@ export function parseBiodataText(rawText) {
     }
   }
 
+  if (!result.gender) {
+    result.gender = 'Male';
+  }
   result.age = calculateAge(result.dob);
   return result;
 }

@@ -1,8 +1,33 @@
-import React, { useEffect, useState } from 'react';
-import { X, Sparkles, FileText, CheckCircle2, Loader2, Layers } from 'lucide-react';
-import { api } from '../api';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X,
+  Sparkles,
+  FileText,
+  CheckCircle2,
+  Loader2,
+  Layers,
+  ImagePlus,
+  Trash2,
+} from 'lucide-react';
+import { api, compressImageFile } from '../api';
 import type { BiodataRecord, ForPerson, ParsedBiodataDraft, TrackingStatus } from '../types';
 import { FOR_PERSON_OPTIONS, STATUS_OPTIONS } from './PlatformIcons';
+
+interface AttachedMedia {
+  id: string;
+  name: string;
+  isPdf: boolean;
+  dataUrl: string;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.readAsDataURL(file);
+  });
+}
 
 interface AddBiodataModalProps {
   open: boolean;
@@ -23,6 +48,7 @@ Tip: To paste multiple biodatas at once, separate them with --- on a new line (o
 
 export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose, onCreated }) => {
   const [rawText, setRawText] = useState('');
+  const [attachments, setAttachments] = useState<AttachedMedia[]>([]);
   const [drafts, setDrafts] = useState<ParsedBiodataDraft[]>([]);
   const [parsing, setParsing] = useState(false);
   const [aiParsing, setAiParsing] = useState(false);
@@ -33,12 +59,15 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
   const [defaultForPerson, setDefaultForPerson] = useState<ForPerson>('Both');
   const [autoSearch, setAutoSearch] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     if (!rawText.trim()) {
-      setDrafts([]);
-      setAiUsed(false);
+      if (attachments.length === 0) {
+        setDrafts([]);
+        setAiUsed(false);
+      }
       return;
     }
 
@@ -62,12 +91,17 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
     return () => clearTimeout(timer);
   }, [rawText, open]);
 
-  const handleAiSmartParse = async () => {
-    if (!rawText.trim() || aiParsing) return;
+  const handleAiSmartParse = async (overrideAttachments?: AttachedMedia[]) => {
+    const activeAttachments = overrideAttachments ?? attachments;
+    if ((!rawText.trim() && activeAttachments.length === 0) || aiParsing) return;
     setAiParsing(true);
     setError(null);
     try {
-      const res = await api.parseRawText(rawText, true);
+      const res = await api.parseRawText(
+        rawText,
+        true,
+        activeAttachments.map((a) => ({ dataUrl: a.dataUrl, name: a.name }))
+      );
       setDrafts(res.parsed);
       setAiUsed(Boolean(res.aiUsed));
       setAiAvailable(true);
@@ -75,6 +109,49 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
       setError(err instanceof Error ? err.message : 'Gemini AI parsing failed');
     } finally {
       setAiParsing(false);
+    }
+  };
+
+  const handleMediaSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setError(null);
+    const added: AttachedMedia[] = [];
+    try {
+      for (const file of files.slice(0, 6)) {
+        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+        if (isPdf) {
+          if (file.size > 4.5 * 1024 * 1024) {
+            setError(`"${file.name}" is larger than 4.5 MB. Please upload a smaller PDF or screenshots.`);
+            continue;
+          }
+          const dataUrl = await readFileAsDataUrl(file);
+          added.push({
+            id: `${Date.now()}_${Math.random()}`,
+            name: file.name,
+            isPdf: true,
+            dataUrl,
+          });
+        } else if (file.type.startsWith('image/')) {
+          const dataUrl = await compressImageFile(file, 1600, 0.86);
+          added.push({
+            id: `${Date.now()}_${Math.random()}`,
+            name: file.name,
+            isPdf: false,
+            dataUrl,
+          });
+        }
+      }
+      if (added.length > 0) {
+        const nextList = [...attachments, ...added].slice(0, 6);
+        setAttachments(nextList);
+        // Automatically run Gemini Vision scan right after uploading biodata image(s)/PDF!
+        await handleAiSmartParse(nextList);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not read selected file(s)');
+    } finally {
+      if (mediaInputRef.current) mediaInputRef.current.value = '';
     }
   };
 
@@ -107,6 +184,7 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
       }));
       const res = await api.createBiodatas(payload);
       setRawText('');
+      setAttachments([]);
       setDrafts([]);
       onCreated(res.created, autoSearch);
       onClose();
@@ -143,17 +221,19 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
 
         {/* Body Split — single smooth scroll on mobile, 2-column split on desktop */}
         <div className="flex-1 overflow-y-auto overscroll-contain lg:overflow-hidden grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          {/* Left: Raw Paste */}
+          {/* Left: Raw Paste + Biodata Image/PDF Upload */}
           <div className="p-4 sm:p-5 flex flex-col gap-3 lg:overflow-y-auto">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Raw Biodata Text
+                Raw Biodata Text or Image / PDF
               </label>
-              {rawText.trim() && (
+              {(rawText.trim() || attachments.length > 0) && (
                 <button
                   onClick={() => {
                     setRawText('');
+                    setAttachments([]);
                     setDrafts([]);
+                    setAiUsed(false);
                   }}
                   className="text-xs text-slate-500 hover:text-rose-600 cursor-pointer"
                 >
@@ -161,11 +241,69 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
                 </button>
               )}
             </div>
+
+            {/* Biodata Image / Screenshot / PDF Scanner */}
+            <div className="rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-xs text-slate-700 font-medium">
+                  Have a biodata screenshot, photo, or PDF?
+                </div>
+                <input
+                  ref={mediaInputRef}
+                  type="file"
+                  accept="image/*,application/pdf"
+                  multiple
+                  onChange={handleMediaSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => mediaInputRef.current?.click()}
+                  disabled={aiParsing}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-xs font-semibold hover:bg-indigo-50 disabled:opacity-60 cursor-pointer shadow-2xs"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  Scan Image / PDF
+                </button>
+              </div>
+              {attachments.length > 0 && (
+                <div className="flex items-center gap-2 flex-wrap pt-1">
+                  {attachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className="inline-flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-lg bg-white border border-slate-200 text-xs text-slate-700 max-w-[180px]"
+                    >
+                      {att.isPdf ? (
+                        <FileText className="w-4 h-4 text-rose-500 shrink-0" />
+                      ) : (
+                        <img
+                          src={att.dataUrl}
+                          alt={att.name}
+                          className="w-5 h-5 rounded object-cover shrink-0"
+                        />
+                      )}
+                      <span className="truncate">{att.name}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAttachments((prev) => prev.filter((x) => x.id !== att.id))
+                        }
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                        aria-label="Remove attachment"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <textarea
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               placeholder={EXAMPLE_PLACEHOLDER}
-              className="flex-1 min-h-[210px] sm:min-h-[300px] w-full rounded-xl border border-slate-300 bg-slate-50/60 p-3.5 text-base sm:text-sm text-slate-800 font-mono leading-relaxed focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 resize-none"
+              className="flex-1 min-h-[180px] sm:min-h-[250px] w-full rounded-xl border border-slate-300 bg-slate-50/60 p-3.5 text-base sm:text-sm text-slate-800 font-mono leading-relaxed focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 resize-none"
             />
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-3">
@@ -231,15 +369,15 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
                     Parsing...
                   </span>
                 )}
-                {rawText.trim() && (
+                {(rawText.trim() || attachments.length > 0) && (
                   <button
                     type="button"
-                    onClick={handleAiSmartParse}
+                    onClick={() => handleAiSmartParse()}
                     disabled={aiParsing}
                     title={
                       aiAvailable === false
                         ? 'Add GEMINI_API_KEY in Netlify Environment Variables to activate'
-                        : 'Use Gemini AI to cleanly extract messy, Hinglish, or WhatsApp biodata'
+                        : 'Use Gemini AI to cleanly extract messy text, images, or PDFs into all fields'
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-xs font-semibold hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60 shadow-xs transition-all cursor-pointer"
                   >
@@ -248,7 +386,13 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    {aiParsing ? 'AI Parsing...' : 'Smart Parse (Gemini AI)'}
+                    {aiParsing
+                      ? attachments.length > 0
+                        ? 'Scanning with AI...'
+                        : 'AI Parsing...'
+                      : attachments.length > 0
+                      ? 'Scan & Parse (Gemini AI)'
+                      : 'Smart Parse (Gemini AI)'}
                   </button>
                 )}
               </div>
@@ -293,14 +437,34 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
                         onChange={(v) => updateDraftField(idx, 'name', v)}
                       />
                       <PreviewInput
-                        label="Gender / Height"
-                        value={[draft.gender, draft.height].filter(Boolean).join(' • ')}
-                        readOnly
+                        label="Gender"
+                        value={draft.gender || 'Male'}
+                        onChange={(v) => updateDraftField(idx, 'gender', v)}
                       />
                       <PreviewInput
                         label="DOB"
                         value={draft.dob}
                         onChange={(v) => updateDraftField(idx, 'dob', v)}
+                      />
+                      <PreviewInput
+                        label="Height"
+                        value={draft.height}
+                        onChange={(v) => updateDraftField(idx, 'height', v)}
+                      />
+                      <PreviewInput
+                        label="Place of Birth"
+                        value={draft.pob}
+                        onChange={(v) => updateDraftField(idx, 'pob', v)}
+                      />
+                      <PreviewInput
+                        label="Time of Birth"
+                        value={draft.tob}
+                        onChange={(v) => updateDraftField(idx, 'tob', v)}
+                      />
+                      <PreviewInput
+                        label="Marital Status"
+                        value={draft.maritalStatus}
+                        onChange={(v) => updateDraftField(idx, 'maritalStatus', v)}
                       />
                       <PreviewInput
                         label="Mobile"
@@ -353,27 +517,24 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
                         onChange={(v) => updateDraftField(idx, 'gotrasToAvoid', v)}
                         full
                       />
-                      {draft.preference && (
-                        <PreviewInput
-                          label="Preference"
-                          value={draft.preference}
-                          onChange={(v) => updateDraftField(idx, 'preference', v)}
-                          full
+                      <PreviewInput
+                        label="Preference"
+                        value={draft.preference}
+                        onChange={(v) => updateDraftField(idx, 'preference', v)}
+                        full
+                      />
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-medium text-slate-500 mb-0.5">
+                          More Info (Extra Details)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={draft.moreInfo}
+                          placeholder="—"
+                          onChange={(e) => updateDraftField(idx, 'moreInfo', e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20"
                         />
-                      )}
-                      {draft.moreInfo && (
-                        <div className="sm:col-span-2">
-                          <label className="block text-[11px] font-medium text-slate-500 mb-0.5">
-                            More Info (Extra Details)
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={draft.moreInfo}
-                            onChange={(e) => updateDraftField(idx, 'moreInfo', e.target.value)}
-                            className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20"
-                          />
-                        </div>
-                      )}
+                      </div>
                     </div>
                   </div>
                 ))}

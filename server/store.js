@@ -69,7 +69,7 @@ export function buildRecord(input, timestamp = new Date().toISOString()) {
   return {
     id: input.id || crypto.randomUUID(),
     name: input.name || 'Unnamed Profile',
-    gender: input.gender || '',
+    gender: (input.gender || '').trim() || 'Male',
     dob,
     age: input.age ?? calculateAge(dob),
     pob: input.pob || '',
@@ -90,6 +90,8 @@ export function buildRecord(input, timestamp = new Date().toISOString()) {
     forPerson,
     status,
     notes: input.notes || '',
+    aiSummary: input.aiSummary || null,
+    aiSummaryVisibleToFamily: Boolean(input.aiSummaryVisibleToFamily),
     profiles: {
       linkedin: input.profiles?.linkedin || '',
       facebook: input.profiles?.facebook || '',
@@ -121,9 +123,12 @@ export function readAll() {
     return Array.isArray(parsed)
       ? parsed.map((r) => ({
           ...r,
+          gender: (r.gender || '').trim() || 'Male',
           status: normalizeStatus(r.status),
           forPerson: VALID_FOR_PERSON.includes(r.forPerson) ? r.forPerson : 'Both',
           photos: Array.isArray(r.photos) ? r.photos : [],
+          aiSummary: r.aiSummary || null,
+          aiSummaryVisibleToFamily: Boolean(r.aiSummaryVisibleToFamily),
         }))
       : [];
   } catch {

@@ -531,13 +531,13 @@ export async function shareOrDownloadFamilyText(profile: FamilyBiodata): Promise
   );
 }
 
-// === GROOM BIODATA SHARE & EXPORT (No Online Links Included!) ===
+// === GROOM BIODATA SHARE & EXPORT (Clean Biodata Only — No Internal Tags, Status, Notes, or Online Links!) ===
 
 export function buildGroomWhatsAppText(r: BiodataRecord) {
   const lines: string[] = [];
   lines.push(`📜 *Biodata — ${r.name}*`);
-  if (r.forPerson && r.forPerson !== 'Both') lines.push(`_(For: ${r.forPerson})_`);
   lines.push('');
+  lines.push(`• *Gender:* ${r.gender || 'Male'}`);
   if (r.dob) lines.push(`• *D.O.B:* ${r.dob}${r.age !== null ? ` (${r.age} yrs)` : ''}`);
   if (r.pob) lines.push(`• *P.O.B:* ${r.pob}`);
   if (r.tob) lines.push(`• *T.O.B:* ${r.tob}`);
@@ -584,7 +584,7 @@ export function buildGroomStyledHtml(r: BiodataRecord, theme: BiodataTheme = 'ro
 
   const personalRows = [
     rowHtml('Full Name', r.name, t.labelColor),
-    rowHtml('Gender', r.gender, t.labelColor),
+    rowHtml('Gender', r.gender || 'Male', t.labelColor),
     rowHtml('Date of Birth', r.dob + (r.age !== null ? ` (${r.age} Years)` : ''), t.labelColor),
     rowHtml('Place of Birth', r.pob, t.labelColor),
     rowHtml('Time of Birth', r.tob, t.labelColor),
@@ -661,7 +661,7 @@ export async function shareOrDownloadGroomPdf(r: BiodataRecord): Promise<ShareRe
       title: 'Personal Details',
       rows: [
         { label: 'Full Name', value: r.name },
-        { label: 'Gender', value: r.gender },
+        { label: 'Gender', value: r.gender || 'Male' },
         {
           label: 'Date of Birth',
           value: r.dob + (r.age !== null ? ` (${r.age} Years)` : ''),

@@ -19,10 +19,6 @@ import {
   ShieldCheck,
   Camera,
   Loader2,
-  Sun,
-  Moon,
-  Settings,
-  Layers,
 } from 'lucide-react';
 import { api } from './api';
 import type {
@@ -41,13 +37,6 @@ import { AddBiodataModal } from './components/AddBiodataModal';
 import { DetailDrawer, type DrawerTab } from './components/DetailDrawer';
 import { OurBiodatasSection } from './components/OurBiodatasSection';
 import { DriveSyncModal } from './components/DriveSyncModal';
-import {
-  SettingsModal,
-  loadViewSettings,
-  saveViewSettings,
-  type ViewSettings,
-} from './components/SettingsModal';
-import { SwipeDeckView } from './components/SwipeDeckView';
 import {
   ForPersonBadge,
   PLATFORM_META,
@@ -95,9 +84,6 @@ function getStatusCount(summary: SummaryStats, status: TrackingStatus): number {
 }
 
 export function App() {
-  const [darkMode, setDarkMode] = useState<boolean>(() =>
-    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
-  );
   const [role, setRole] = useState<UserRole | 'checking'>('checking');
   const [adminModalOpen, setAdminModalOpen] = useState(false);
 
@@ -117,8 +103,6 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [desktopView, setDesktopView] = useState<'cards' | 'table'>('cards');
-  const [viewSettings, setViewSettings] = useState<ViewSettings>(() => loadViewSettings());
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -127,17 +111,6 @@ export function App() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const isAdmin = role === 'admin';
-
-  const toggleTheme = () => {
-    setDarkMode((prev) => {
-      const next = !prev;
-      document.documentElement.classList.toggle('dark', next);
-      try {
-        localStorage.setItem('bt_theme', next ? 'dark' : 'light');
-      } catch {}
-      return next;
-    });
-  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -370,7 +343,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
+    <div className="min-h-screen flex flex-col bg-slate-50 overflow-x-clip">
       {/* Minimal, Clean Sticky Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-3.5 sm:px-5 py-2.5 flex items-center justify-between gap-2.5">
@@ -426,34 +399,6 @@ export function App() {
             )}
 
             <button
-              onClick={() => setSettingsOpen(true)}
-              title="View Settings (Cards / Swipe Mode)"
-              aria-label="Open view settings"
-              className={`relative p-2 rounded-xl border transition-colors cursor-pointer ${
-                viewSettings.browseMode === 'swipe'
-                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Settings className="w-4 h-4" />
-              {viewSettings.browseMode === 'swipe' && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1 right-1 w-2 h-2 rounded-full bg-indigo-600"
-                />
-              )}
-            </button>
-
-            <button
-              onClick={toggleTheme}
-              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              aria-label="Toggle theme"
-              className="p-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
-            >
-              {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-            </button>
-
-            <button
               onClick={() => setAdminModalOpen(true)}
               title={isAdmin ? 'Admin Mode Active' : 'Admin Login'}
               className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
@@ -504,7 +449,7 @@ export function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-5 py-4 space-y-4">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-5 pt-4 pb-20 sm:pb-10 space-y-4">
         {activeSection === 'our-biodatas' ? (
           <OurBiodatasSection
             profiles={familyProfiles}
@@ -572,48 +517,20 @@ export function App() {
 
                 <div className="hidden md:inline-flex rounded-xl border border-slate-200 p-0.5 bg-slate-100/70">
                   <button
-                    onClick={() => {
-                      setDesktopView('cards');
-                      const next = { ...viewSettings, browseMode: 'cards' as const };
-                      setViewSettings(next);
-                      saveViewSettings(next);
-                    }}
+                    onClick={() => setDesktopView('cards')}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                      viewSettings.browseMode === 'cards' && desktopView === 'cards'
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-500'
+                      desktopView === 'cards' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'
                     }`}
                   >
                     <LayoutGrid className="w-3.5 h-3.5" /> Cards
                   </button>
                   <button
-                    onClick={() => {
-                      setDesktopView('table');
-                      const next = { ...viewSettings, browseMode: 'cards' as const };
-                      setViewSettings(next);
-                      saveViewSettings(next);
-                    }}
+                    onClick={() => setDesktopView('table')}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                      viewSettings.browseMode === 'cards' && desktopView === 'table'
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-500'
+                      desktopView === 'table' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'
                     }`}
                   >
                     <Table2 className="w-3.5 h-3.5" /> Table
-                  </button>
-                  <button
-                    onClick={() => {
-                      const next = { ...viewSettings, browseMode: 'swipe' as const };
-                      setViewSettings(next);
-                      saveViewSettings(next);
-                    }}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                      viewSettings.browseMode === 'swipe'
-                        ? 'bg-white text-indigo-700 shadow-2xs'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5" /> Swipe
                   </button>
                 </div>
               </div>
@@ -714,22 +631,6 @@ export function App() {
                   </button>
                 )}
               </div>
-            ) : viewSettings.browseMode === 'swipe' ? (
-              <SwipeDeckView
-                records={filteredRecords}
-                isAdmin={isAdmin}
-                statusFilter={statusFilter}
-                settings={viewSettings}
-                onQuickStatus={handleQuickStatus}
-                onOpenDrawer={(id, tab) => openDrawer(id, tab || 'biodata')}
-                onOpenSettings={() => setSettingsOpen(true)}
-                onSwitchToCards={() => {
-                  const next = { ...viewSettings, browseMode: 'cards' as const };
-                  setViewSettings(next);
-                  saveViewSettings(next);
-                }}
-                onToast={showToast}
-              />
             ) : (
               <>
                 {/* DESKTOP TABLE VIEW (md+ when Table selected) */}
@@ -1014,24 +915,6 @@ export function App() {
       </main>
 
       {/* Modals & Drawers */}
-      <SettingsModal
-        open={settingsOpen}
-        isAdmin={isAdmin}
-        darkMode={darkMode}
-        settings={viewSettings}
-        onToggleTheme={toggleTheme}
-        onChange={(next) => {
-          const modeChanged = next.browseMode !== viewSettings.browseMode;
-          setViewSettings(next);
-          if (modeChanged) {
-            showToast(
-              next.browseMode === 'swipe' ? 'Switched to Swipe Deck mode' : 'Switched to Cards & List mode'
-            );
-          }
-        }}
-        onClose={() => setSettingsOpen(false)}
-      />
-
       <AdminLoginModal
         open={adminModalOpen}
         role={role}

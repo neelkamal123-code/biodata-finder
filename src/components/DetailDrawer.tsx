@@ -59,6 +59,7 @@ import {
   shareOrDownloadGroomWord,
   sharePhotoFiles,
 } from '../utils/biodataExport';
+import { AiSummarySection } from './AiSummarySection';
 
 const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
@@ -157,7 +158,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     setBioForm({
       name: record.name,
       forPerson: record.forPerson || 'Both',
-      gender: record.gender,
+      gender: record.gender || 'Male',
       dob: record.dob,
       pob: record.pob,
       tob: record.tob,
@@ -542,11 +543,18 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                 </div>
               ) : (
                 <div className="space-y-4">
+                  <AiSummarySection
+                    record={record}
+                    isAdmin={isAdmin}
+                    onUpdated={onUpdated}
+                    onToast={onToast}
+                  />
+
                   <InfoSection
                     title="Personal Details"
                     icon={<User className="w-4 h-4 text-indigo-600" />}
                   >
-                    <InfoRow label="Gender" value={record.gender} />
+                    <InfoRow label="Gender" value={record.gender || 'Male'} />
                     <InfoRow
                       label="Date of Birth"
                       value={

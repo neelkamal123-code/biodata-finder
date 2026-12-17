@@ -12,7 +12,11 @@ try {
 }
 
 import { buildSmartQueries, parseBiodataText, splitBulkBiodatas } from './parser.js';
-import { isGeminiConfigured, parseBiodatasWithGemini } from './aiParser.js';
+import {
+  generateCandidateSummaryWithGemini,
+  isGeminiConfigured,
+  parseBiodatasWithGemini,
+} from './aiParser.js';
 import { searchProfilesForBiodata } from './searchService.js';
 import {
   VALID_STATUSES,
@@ -169,6 +173,8 @@ app.get('/api/biodatas', requireViewer, (req, res) => {
       ? records
       : records.map((r) => ({
           ...r,
+          aiSummary: r.aiSummaryVisibleToFamily ? r.aiSummary || null : null,
+          aiSummaryVisibleToFamily: Boolean(r.aiSummaryVisibleToFamily),
           discoveredCandidates: { linkedin: [], facebook: [], instagram: [], google: [] },
         }));
   res.json({ records: out, summary: getSummary(records), statuses: VALID_STATUSES, role: req.userRole });
@@ -198,28 +204,33 @@ app.get('/api/photos/:photoId', requireViewer, (req, res) => {
 
 // Admin-only routes
 app.post('/api/parse', requireAdmin, async (req, res) => {
-  const { rawText, useAi } = req.body || {};
-  if (!rawText || typeof rawText !== 'string') {
-    return res.status(400).json({ error: 'rawText is required' });
+  const { rawText = '', attachments = [], useAi } = req.body || {};
+  const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
+  const hasText = typeof rawText === 'string' && rawText.trim().length > 0;
+  if (!hasText && !hasAttachments) {
+    return res.status(400).json({ error: 'Provide rawText or upload an image/PDF' });
   }
   const aiAvailable = isGeminiConfigured();
 
-  if (useAi) {
+  if (useAi || hasAttachments) {
     if (!aiAvailable) {
       return res.status(400).json({
         error:
-          'GEMINI_API_KEY is not configured yet. Add GEMINI_API_KEY to your .env (or Netlify Environment Variables) to enable AI Smart Parse.',
+          'GEMINI_API_KEY is not configured yet. Add GEMINI_API_KEY to your .env (or Netlify Environment Variables) to enable AI Smart Parse & Image Scan.',
         aiAvailable: false,
       });
     }
     try {
-      const aiRes = await parseBiodatasWithGemini(rawText);
+      const aiRes = await parseBiodatasWithGemini(hasText ? rawText : '', {
+        attachments: hasAttachments ? attachments : [],
+      });
       return res.json({
         count: aiRes.parsed.length,
         parsed: aiRes.parsed,
         aiUsed: true,
         aiAvailable: true,
         model: aiRes.model,
+        mediaCount: aiRes.mediaCount || 0,
       });
     } catch (err) {
       return res.status(502).json({
@@ -305,6 +316,50 @@ app.post('/api/biodatas/:id/reparse', requireAdmin, async (req, res) => {
   const all = readAll();
   triggerAutoSyncIfEnabled();
   res.json({ record: updated, summary: getSummary(all), aiUsed: false });
+});
+
+app.post('/api/biodatas/:id/ai-summary', requireAdmin, async (req, res) => {
+  const record = getById(req.params.id);
+  if (!record) return res.status(404).json({ error: 'Biodata not found' });
+  if (!isGeminiConfigured()) {
+    return res.status(400).json({
+      error:
+        'GEMINI_API_KEY is not configured yet. Add GEMINI_API_KEY in .env or Netlify Environment Variables.',
+    });
+  }
+  try {
+    const mediaItems = [];
+    for (const ph of (record.photos || []).slice(0, 8)) {
+      const safeId = path.basename(ph.id || '');
+      const imgPath = path.join(PHOTOS_DIR, `${safeId}.bin`);
+      const metaPath = path.join(PHOTOS_DIR, `${safeId}.meta.json`);
+      if (!fs.existsSync(imgPath)) continue;
+      let mimeType = 'image/jpeg';
+      if (fs.existsSync(metaPath)) {
+        try {
+          mimeType = JSON.parse(fs.readFileSync(metaPath, 'utf-8')).contentType || 'image/jpeg';
+        } catch {}
+      }
+      const base64 = fs.readFileSync(imgPath).toString('base64');
+      mediaItems.push({ base64, mimeType });
+    }
+
+    const result = await generateCandidateSummaryWithGemini(record, mediaItems);
+    const updated = updateRecord(record.id, {
+      aiSummary: result.summary,
+      aiSummaryVisibleToFamily: Boolean(record.aiSummaryVisibleToFamily),
+    });
+    const all = readAll();
+    triggerAutoSyncIfEnabled();
+    res.json({
+      record: updated,
+      summary: getSummary(all),
+      imagesAnalyzed: result.imagesAnalyzed,
+      model: result.model,
+    });
+  } catch (err) {
+    res.status(502).json({ error: err?.message || 'AI summary generation failed.' });
+  }
 });
 
 app.get('/api/biodatas/:id/queries', requireAdmin, (req, res) => {

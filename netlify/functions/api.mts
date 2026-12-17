@@ -7,7 +7,11 @@ import {
   parseBiodataText,
   splitBulkBiodatas,
 } from '../../server/parser.js';
-import { isGeminiConfigured, parseBiodatasWithGemini } from '../../server/aiParser.js';
+import {
+  generateCandidateSummaryWithGemini,
+  isGeminiConfigured,
+  parseBiodatasWithGemini,
+} from '../../server/aiParser.js';
 import { searchProfilesForBiodata } from '../../server/searchService.js';
 
 const VALID_STATUSES = [
@@ -203,9 +207,12 @@ async function readGrooms(): Promise<any[]> {
   if (!Array.isArray(raw)) return [];
   return raw.map((r) => ({
     ...r,
+    gender: (r.gender || '').trim() || 'Male',
     status: normalizeStatus(r.status),
     forPerson: VALID_FOR_PERSON.includes(r.forPerson) ? r.forPerson : 'Both',
     photos: Array.isArray(r.photos) ? r.photos : [],
+    aiSummary: r.aiSummary || null,
+    aiSummaryVisibleToFamily: Boolean(r.aiSummaryVisibleToFamily),
   }));
 }
 
@@ -257,7 +264,7 @@ function buildRecord(input: any, timestamp = new Date().toISOString()) {
   return {
     id: input.id || crypto.randomUUID(),
     name: input.name || 'Unnamed Profile',
-    gender: input.gender || '',
+    gender: (input.gender || '').trim() || 'Male',
     dob,
     age: input.age ?? calculateAge(dob),
     pob: input.pob || '',
@@ -278,6 +285,8 @@ function buildRecord(input: any, timestamp = new Date().toISOString()) {
     forPerson,
     status,
     notes: input.notes || '',
+    aiSummary: input.aiSummary || null,
+    aiSummaryVisibleToFamily: Boolean(input.aiSummaryVisibleToFamily),
     profiles: {
       linkedin: input.profiles?.linkedin || '',
       facebook: input.profiles?.facebook || '',
@@ -587,6 +596,8 @@ function escapeCsvCell(val: unknown): string {
 function sanitizeForViewer(records: any[]) {
   return records.map((r) => ({
     ...r,
+    aiSummary: r.aiSummaryVisibleToFamily ? r.aiSummary || null : null,
+    aiSummaryVisibleToFamily: Boolean(r.aiSummaryVisibleToFamily),
     discoveredCandidates: { linkedin: [], facebook: [], instagram: [], google: [] },
   }));
 }
@@ -714,30 +725,35 @@ export default async function handler(req: Request, context: Context): Promise<R
     return json({ ok: true, groomsSeeded: groomsCount, familySeeded: familyCount });
   }
 
-  // Parse raw biodata preview (regex live preview OR Gemini AI smart parse)
+  // Parse raw biodata preview (regex live preview OR Gemini AI smart parse & image/PDF scan)
   if (method === 'POST' && pathname === '/api/parse') {
     const body = (await req.json().catch(() => ({}))) as any;
-    if (!body.rawText || typeof body.rawText !== 'string') {
-      return json({ error: 'rawText is required' }, 400);
+    const rawText = typeof body.rawText === 'string' ? body.rawText : '';
+    const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+    const hasText = rawText.trim().length > 0;
+    const hasAttachments = attachments.length > 0;
+    if (!hasText && !hasAttachments) {
+      return json({ error: 'Provide rawText or upload an image/PDF' }, 400);
     }
     const apiKey = envGet('GEMINI_API_KEY') || envGet('GOOGLE_API_KEY');
     const aiAvailable = isGeminiConfigured(apiKey);
 
-    if (body.useAi) {
+    if (body.useAi || hasAttachments) {
       if (!aiAvailable) {
         return json(
           {
             error:
-              'GEMINI_API_KEY is not set in Netlify Environment Variables yet. Add GEMINI_API_KEY and redeploy to enable AI Smart Parse.',
+              'GEMINI_API_KEY is not set in Netlify Environment Variables yet. Add GEMINI_API_KEY and redeploy to enable AI Smart Parse & Image Scan.',
             aiAvailable: false,
           },
           400
         );
       }
       try {
-        const aiRes = await parseBiodatasWithGemini(body.rawText, {
+        const aiRes = await parseBiodatasWithGemini(rawText, {
           apiKey,
           model: envGet('GEMINI_MODEL') || undefined,
+          attachments,
         });
         return json({
           count: aiRes.parsed.length,
@@ -745,6 +761,7 @@ export default async function handler(req: Request, context: Context): Promise<R
           aiUsed: true,
           aiAvailable: true,
           model: aiRes.model,
+          mediaCount: aiRes.mediaCount || 0,
         });
       } catch (err: any) {
         return json(
@@ -757,7 +774,7 @@ export default async function handler(req: Request, context: Context): Promise<R
       }
     }
 
-    const blocks = splitBulkBiodatas(body.rawText);
+    const blocks = splitBulkBiodatas(rawText);
     const parsed = blocks.map((b) => parseBiodataText(b));
     return json({ count: parsed.length, parsed, aiUsed: false, aiAvailable });
   }
@@ -903,6 +920,60 @@ export default async function handler(req: Request, context: Context): Promise<R
       await writeGrooms(records);
       scheduleAutoSync(context);
       return json({ record: updated, summary: getSummary(records), aiUsed });
+    }
+
+    if (sub === 'ai-summary' && method === 'POST') {
+      const apiKey = envGet('GEMINI_API_KEY') || envGet('GOOGLE_API_KEY');
+      if (!isGeminiConfigured(apiKey)) {
+        return json(
+          {
+            error:
+              'GEMINI_API_KEY is not set in Netlify Environment Variables yet. Add GEMINI_API_KEY to generate AI summaries.',
+          },
+          400
+        );
+      }
+      try {
+        const mediaItems: { base64: string; mimeType: string }[] = [];
+        for (const ph of (current.photos || []).slice(0, 8)) {
+          if (!ph?.id) continue;
+          try {
+            const entry = await photoStore().getWithMetadata(ph.id, { type: 'arrayBuffer' });
+            if (!entry?.data) continue;
+            const mimeType = (entry.metadata as any)?.contentType || 'image/jpeg';
+            const base64 = Buffer.from(entry.data).toString('base64');
+            mediaItems.push({ base64, mimeType });
+          } catch {
+            // skip unreadable photo
+          }
+        }
+
+        const result = await generateCandidateSummaryWithGemini(current, mediaItems, {
+          apiKey,
+          model: envGet('GEMINI_MODEL') || undefined,
+        });
+
+        const updated = {
+          ...current,
+          aiSummary: result.summary,
+          aiSummaryVisibleToFamily: Boolean(current.aiSummaryVisibleToFamily),
+          updatedAt: new Date().toISOString(),
+        };
+        records[idx] = updated;
+        await writeGrooms(records);
+        scheduleAutoSync(context);
+        return json({
+          record: updated,
+          summary: getSummary(records),
+          imagesAnalyzed: result.imagesAnalyzed,
+          model: result.model,
+        });
+      } catch (err: any) {
+        return json(
+          { error: err?.message || 'Gemini AI summary generation failed.' },
+          502
+        );
+      }
     }
 
     if (sub === 'queries' && method === 'GET') {

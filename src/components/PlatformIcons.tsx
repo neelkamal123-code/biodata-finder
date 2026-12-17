@@ -181,7 +181,7 @@ export const StatusColorDot: React.FC<{ value: TrackingStatus; size?: 'sm' | 'md
     <span
       title={value}
       aria-label={value}
-      className={`inline-block rounded-full shrink-0 ring-4 ring-white/80 dark:ring-slate-900 ${style.dot} ${
+      className={`inline-block rounded-full shrink-0 ring-4 ring-white/80 ${style.dot} ${
         size === 'sm' ? 'w-2.5 h-2.5' : 'w-3 h-3'
       }`}
     />

@@ -56,16 +56,21 @@ export const api = {
       role: UserRole;
     }>('/api/biodatas'),
 
-  parseRawText: (rawText: string, useAi = false) =>
+  parseRawText: (
+    rawText: string,
+    useAi = false,
+    attachments: { dataUrl: string; name?: string }[] = []
+  ) =>
     request<{
       count: number;
       parsed: ParsedBiodataDraft[];
       aiUsed?: boolean;
       aiAvailable?: boolean;
       model?: string;
+      mediaCount?: number;
     }>('/api/parse', {
       method: 'POST',
-      body: JSON.stringify({ rawText, useAi }),
+      body: JSON.stringify({ rawText, useAi, attachments }),
     }),
 
   createBiodatas: (items: Partial<BiodataRecord>[]) =>
@@ -93,6 +98,16 @@ export const api = {
         body: JSON.stringify({ useAi }),
       }
     ),
+
+  generateAiSummary: (id: string) =>
+    request<{
+      record: BiodataRecord;
+      summary: SummaryStats;
+      imagesAnalyzed: number;
+      model?: string;
+    }>(`/api/biodatas/${id}/ai-summary`, {
+      method: 'POST',
+    }),
 
   getSmartQueries: (id: string) =>
     request<SmartQueriesResponse>(`/api/biodatas/${id}/queries`),
