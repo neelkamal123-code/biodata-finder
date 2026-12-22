@@ -180,42 +180,62 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
       google: record.profiles?.google || '',
     });
     setNotesInput(record.notes || '');
-    setBioForm({
-      name: record.name,
-      forPerson: record.forPerson || 'Both',
-      gender: record.gender || 'Male',
-      dob: record.dob,
-      pob: record.pob,
-      tob: record.tob,
-      height: record.height,
-      maritalStatus: record.maritalStatus,
-      education: record.education,
-      workExperience: record.workExperience,
-      salary: record.salary || '',
-      father: record.father,
-      mother: record.mother,
-      sibling: record.sibling,
-      preference: record.preference,
-      gotrasToAvoid: record.gotrasToAvoid,
-      address: record.address,
-      mobile: record.mobile,
-      moreInfo: record.moreInfo || '',
-    });
-
-    if (isAdmin) {
-      api
-        .getSmartQueries(record.id)
-        .then(setSmartQueries)
-        .catch(() => setSmartQueries(null));
-    } else {
-      setSmartQueries(null);
+    if (!editingBiodata) {
+      setBioForm({
+        name: record.name,
+        forPerson: record.forPerson || 'Both',
+        gender: record.gender || 'Male',
+        dob: record.dob,
+        pob: record.pob,
+        tob: record.tob,
+        height: record.height,
+        maritalStatus: record.maritalStatus,
+        education: record.education,
+        workExperience: record.workExperience,
+        salary: record.salary || '',
+        father: record.father,
+        mother: record.mother,
+        sibling: record.sibling,
+        preference: record.preference,
+        gotrasToAvoid: record.gotrasToAvoid,
+        address: record.address,
+        mobile: record.mobile,
+        moreInfo: record.moreInfo || '',
+      });
     }
-  }, [record, isAdmin]);
+  }, [record, editingBiodata]);
+
+  useEffect(() => {
+    if (!record || !isAdmin) {
+      setSmartQueries(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getSmartQueries(record.id)
+      .then((res) => {
+        if (!cancelled) setSmartQueries(res);
+      })
+      .catch(() => {
+        if (!cancelled) setSmartQueries(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    record?.id,
+    record?.name,
+    record?.pob,
+    record?.address,
+    record?.education,
+    record?.workExperience,
+    isAdmin,
+  ]);
 
   if (!record) return null;
 
   const copyText = (text: string, key: string, toastMsg?: string) => {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedKey(key);
     if (toastMsg) onToast(toastMsg);
     setTimeout(() => setCopiedKey(null), 1600);
@@ -270,6 +290,8 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     try {
       const res = await api.updateBiodata(record.id, { profiles: nextProfiles });
       onUpdated(res.record, toast);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save profile links');
     } finally {
       setSavingProfiles(false);
     }
@@ -318,14 +340,22 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
 
   const handleStatusChange = async (status: TrackingStatus) => {
     if (!isAdmin) return;
-    const res = await api.updateBiodata(record.id, { status });
-    onUpdated(res.record, `Status updated to ${status}`);
+    try {
+      const res = await api.updateBiodata(record.id, { status });
+      onUpdated(res.record, `Status updated to ${status}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update status');
+    }
   };
 
   const handleForPersonChange = async (forPerson: ForPerson) => {
     if (!isAdmin) return;
-    const res = await api.updateBiodata(record.id, { forPerson });
-    onUpdated(res.record, `Tagged for ${forPerson}`);
+    try {
+      const res = await api.updateBiodata(record.id, { forPerson });
+      onUpdated(res.record, `Tagged for ${forPerson}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update profile tag');
+    }
   };
 
   const handleSaveNotes = async () => {
@@ -334,6 +364,8 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     try {
       const res = await api.updateBiodata(record.id, { notes: notesInput });
       onUpdated(res.record, 'Notes saved');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save notes');
     } finally {
       setSavingNotes(false);
     }
@@ -345,7 +377,14 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     try {
       const res = await api.updateBiodata(record.id, bioForm);
       setEditingBiodata(false);
-      onUpdated(res.record, 'Biodata updated');
+      onUpdated(
+        res.record,
+        res.record.aiSummary
+          ? 'Biodata updated — tap Regenerate on AI Summary to refresh it'
+          : 'Biodata updated'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update biodata');
     } finally {
       setSavingBio(false);
     }

@@ -327,10 +327,11 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
  * SAFE MARKDOWN-LITE RENDERER (Bold, Headings, Bullets, and Clickable HTTPS Links)
  * ========================================================================== */
 
-function renderInlineTokens(line: string, keyPrefix: string): React.ReactNode[] {
+function renderInlineTokens(line: string, keyPrefix: string, depth = 0): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  // Matches [Link Label](https://...) OR **bold text**
-  const tokenRegex = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*/g;
+  // Matches [Link Label](https://...) (supporting balanced parens in URLs) OR **bold text**
+  const tokenRegex =
+    /\[([^\]]+)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)\)|\*\*([^*]+)\*\*/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let partIdx = 0;
@@ -356,9 +357,12 @@ function renderInlineTokens(line: string, keyPrefix: string): React.ReactNode[] 
         </a>
       );
     } else if (match[3]) {
+      const inner = match[3];
       nodes.push(
         <strong key={`${keyPrefix}-b-${partIdx++}`} className="font-semibold text-slate-900">
-          {match[3]}
+          {depth < 2 && inner.includes('](')
+            ? renderInlineTokens(inner, `${keyPrefix}-b-${partIdx}`, depth + 1)
+            : inner}
         </strong>
       );
     }

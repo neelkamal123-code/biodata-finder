@@ -138,7 +138,7 @@ const NO_SEP_PREFIX_PATTERNS = [
 
 export function calculateAge(dobStr) {
   if (!dobStr) return null;
-  const cleaned = dobStr.trim();
+  const cleaned = dobStr.trim().replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/gi, '$1');
 
   let day, month, year;
 
@@ -148,6 +148,11 @@ export function calculateAge(dobStr) {
     month = parseInt(dmy[2], 10);
     year = parseInt(dmy[3], 10);
     if (year < 100) year += year > 30 ? 1900 : 2000;
+    if (month > 12 && day <= 12) {
+      const tmp = day;
+      day = month;
+      month = tmp;
+    }
   } else {
     const ymd = cleaned.match(/(\d{4})\s*[\/\-\.]\s*(\d{1,2})\s*[\/\-\.]\s*(\d{1,2})/);
     if (ymd) {
@@ -164,7 +169,19 @@ export function calculateAge(dobStr) {
     }
   }
 
-  if (!year || !month || !day || year < 1940 || year > 2020) return null;
+  if (
+    !year ||
+    !month ||
+    !day ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    year < 1940 ||
+    year > 2020
+  ) {
+    return null;
+  }
 
   const today = new Date();
   let age = today.getFullYear() - year;

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { VALID_STATUSES, readAll, writeAll } from './store.js';
+import { VALID_FOR_PERSON, VALID_STATUSES, readAll, writeAll } from './store.js';
 import { readFamilyAll } from './familyStore.js';
 
 const execFileAsync = promisify(execFile);
@@ -299,7 +299,7 @@ export async function pullFromGoogleSheets() {
   }
 
   const { stdout } = await runGsheets(
-    ['readonly', 'read', config.spreadsheetId, "'Grooms Tracker'!A1:W200", '--json'],
+    ['readonly', 'read', config.spreadsheetId, "'Grooms Tracker'!A1:X500", '--json'],
     config.account
   );
 
@@ -320,6 +320,7 @@ export async function pullFromGoogleSheets() {
 
   const idxId = colIdx('Record ID');
   const idxName = colIdx('Name');
+  const idxFor = colIdx('For');
   const idxStatus = colIdx('Status');
   const idxLinkedIn = colIdx('LinkedIn');
   const idxFacebook = colIdx('Facebook');
@@ -359,6 +360,14 @@ export async function pullFromGoogleSheets() {
           },
           ...(match.statusHistory || []),
         ];
+        changed = true;
+      }
+    }
+
+    if (idxFor >= 0) {
+      const sheetFor = String(row[idxFor] || '').trim();
+      if (VALID_FOR_PERSON.includes(sheetFor) && sheetFor !== match.forPerson) {
+        match.forPerson = sheetFor;
         changed = true;
       }
     }

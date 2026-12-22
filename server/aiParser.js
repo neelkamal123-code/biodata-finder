@@ -88,9 +88,16 @@ const BIODATA_SCHEMA = {
 };
 
 const SUMMARY_SYSTEM_INSTRUCTION = `You are a thorough, respectful Indian family matrimonial advisor.
-You will receive a candidate's complete biodata (structured fields, original raw text, and notes) PLUS any uploaded images for that candidate.
+You will receive a candidate's complete biodata (structured fields, notes, and original raw text) PLUS any uploaded images for that candidate.
 
 Your job is to write ONE clean, unified, chronological Overview summary in Markdown ("content") so a family member reading just this single section gets EVERY important fact, date, score, place, company, rank, and full form in one smooth read.
+
+CRITICAL SOURCE-OF-TRUTH PRIORITY (MUST FOLLOW STRICTLY):
+1. PRIORITY 1 (AUTHORITATIVE — ALWAYS WINS): "STRUCTURED BIODATA" fields (name, dob, pob, tob, height, maritalStatus, education, workExperience, salary, father, mother, sibling, gotrasToAvoid, preference, address, mobile, moreInfo, notes). The admin actively edits these fields with the latest verified updates and corrections.
+2. PRIORITY 2 (ARCHIVE / SUPPLEMENT ONLY): "ORIGINAL RAW TEXT" and uploaded biodata/chat screenshots. These are older raw archives and may contain outdated or uncorrected facts.
+3. STRICT CONFLICT RULE: Whenever ANY fact in "STRUCTURED BIODATA" (or "notes") differs from, updates, or contradicts "ORIGINAL RAW TEXT" or an uploaded image — such as an updated current living city (e.g., changed from Noida to Gurugram), updated family residence/distance (e.g., family lives 2 km from Kurukshetra), updated salary/company/role, or corrected personal/family details — ALWAYS use ONLY the latest edited value from "STRUCTURED BIODATA" / "notes" and COMPLETELY OMIT the outdated value from "ORIGINAL RAW TEXT" or images. Never write the old/superseded city or detail.
+4. Use "ORIGINAL RAW TEXT" and uploaded biodata/chat screenshots ONLY to add non-conflicting extra details (such as passing years, CGPA/percentages, school names, or extra context) that are NOT contradicted by "STRUCTURED BIODATA".
+5. Include EVERY detail written in "address", "moreInfo", and "notes" (unless "notes" contains purely internal app tracking tags like "For Shweta" or status words).
 
 EXACT STRUCTURE & CHRONOLOGICAL ORDER:
 1. Start with the heading: **About <Candidate Name>**
@@ -385,14 +392,17 @@ export async function generateCandidateSummaryWithGemini(record, mediaItems = []
     .slice(0, 8);
 
   const textPrompt = [
-    'Write the single unified chronological Overview summary (with inline full forms and grounded clickable Markdown links) from the complete biodata below' +
+    'Write the single unified chronological Overview summary (with inline full forms and grounded clickable Markdown links) using the LATEST ADMIN-EDITED STRUCTURED BIODATA below as the primary authoritative source of truth' +
       (mediaBlocks.length > 0
-        ? ` AND the ${mediaBlocks.length} attached image(s). Extract any biodata details/dates visible inside biodata/chat screenshots and weave them smoothly into the summary; ignore/do not describe personal portrait photos.`
+        ? `, supplemented ONLY with non-conflicting extra details/dates visible inside the ${mediaBlocks.length} attached biodata/chat image(s) (ignore personal portrait photos).`
         : '.'),
+    'IMPORTANT: If ANY detail in ORIGINAL RAW TEXT or attached images conflicts with STRUCTURED BIODATA (especially address, current living city, family residence, workExperience, salary, education, or notes), strictly use ONLY the updated value from STRUCTURED BIODATA and completely omit the outdated value.',
     '',
-    '=== STRUCTURED BIODATA ===',
+    '=== STRUCTURED BIODATA (LATEST EDITED SOURCE OF TRUTH — ALWAYS WINS) ===',
     JSON.stringify(structuredProfile, null, 2),
-    record.rawText ? `\n=== ORIGINAL RAW TEXT ===\n${record.rawText}` : '',
+    record.rawText
+      ? `\n=== ORIGINAL RAW TEXT (ARCHIVE ONLY — MAY BE OUTDATED; NEVER OVERRIDE STRUCTURED BIODATA ABOVE) ===\n${record.rawText}`
+      : '',
   ]
     .filter(Boolean)
     .join('\n');
