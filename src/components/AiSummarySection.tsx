@@ -306,7 +306,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
               rows={12}
               value={draftText}
               onChange={(e) => setDraftText(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 leading-relaxed focus:outline-none focus:border-indigo-500"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:border-indigo-500"
             />
             <p className="text-[11px] text-slate-500">
               Formatting supported: <code className="bg-slate-100 px-1 rounded">**bold**</code>,

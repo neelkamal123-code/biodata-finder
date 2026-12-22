@@ -149,10 +149,54 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
   const t = THEME_PREVIEWS[theme];
   const photos = activeProfile.photos || [];
 
+  const openLightbox = (photo: { id: string; url: string }) => {
+    setLightboxPhoto(photo);
+    if (window.history.state?.__bpNav !== 'lightbox') {
+      window.history.pushState({ __bpNav: 'lightbox' }, '');
+    }
+  };
+
+  const closeLightbox = () => {
+    setLightboxPhoto(null);
+    if (window.history.state?.__bpNav === 'lightbox') {
+      window.history.back();
+    }
+  };
+
+  useEffect(() => {
+    if (!lightboxPhoto) return;
+    const onPopState = (e: PopStateEvent) => {
+      if (e.state?.__bpNav !== 'lightbox') {
+        setLightboxPhoto(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [lightboxPhoto]);
+
   const handleCopyWhatsApp = () => {
     navigator.clipboard.writeText(buildWhatsAppText(activeProfile));
     setCopied(true);
     onToast(`Copied ${activeProfile.name}'s WhatsApp text`);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleShareNative = async () => {
+    const text = buildWhatsAppText(activeProfile);
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: activeProfile.title || `Biodata of ${activeProfile.name}`,
+          text,
+        });
+        return;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    onToast(`Copied ${activeProfile.name}'s biodata — ready to share`);
     setTimeout(() => setCopied(false), 1800);
   };
 
@@ -472,15 +516,15 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
             <div className="sm:col-span-2">
               <EditField label="Contact Numbers" value={form.contact} onChange={(v) => setForm({ ...form, contact: v })} />
             </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 mb-1">More Info</label>
-              <textarea
-                rows={2}
-                value={form.moreInfo}
-                onChange={(e) => setForm({ ...form, moreInfo: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-base sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">More Info</label>
+                <textarea
+                  rows={3}
+                  value={form.moreInfo}
+                  onChange={(e) => setForm({ ...form, moreInfo: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
           </div>
         </div>
       ) : (
@@ -574,6 +618,102 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
             </div>
           </div>
 
+          {/* DIRECT SHARE & EXPORT BAR (Right below Shweta / Suchita's biodata, symmetrical 2x3 / 3x2 grid) */}
+          <div className="max-w-4xl mx-auto bg-white rounded-2xl border border-indigo-200/80 p-4 sm:p-5 shadow-2xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-900">
+                <Share2 className="w-3.5 h-3.5 text-indigo-600" />
+                Share &amp; Export {activeProfile.name}&apos;s Biodata
+              </span>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-slate-400 mr-0.5 hidden sm:inline" />
+                {(Object.keys(THEME_PREVIEWS) as BiodataTheme[]).map((key) => (
+                  <button
+                    key={key}
+                    onClick={() => setTheme(key)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                      theme === key
+                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {THEME_PREVIEWS[key].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <button
+                onClick={handleShareNative}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 shadow-xs cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+                Share
+              </button>
+
+              <button
+                onClick={handleShareWhatsAppDirect}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#25D366] text-white text-xs font-semibold hover:bg-[#1fb858] shadow-xs cursor-pointer"
+              >
+                <WhatsAppIcon className="w-4 h-4" />
+                WhatsApp
+              </button>
+
+              <button
+                onClick={handleCopyWhatsApp}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {copied ? (
+                  <Check className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <Copy className="w-4 h-4 text-emerald-600" />
+                )}
+                {copied ? 'Copied!' : 'Copy Text'}
+              </button>
+
+              <button
+                onClick={handleSharePdf}
+                disabled={exportingKey === 'pdf'}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100 cursor-pointer disabled:opacity-60"
+              >
+                {exportingKey === 'pdf' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileDown className="w-4 h-4" />
+                )}
+                Share PDF
+              </button>
+
+              <button
+                onClick={handleShareWord}
+                disabled={exportingKey === 'word'}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+              >
+                {exportingKey === 'word' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileDown className="w-4 h-4 text-blue-600" />
+                )}
+                Word (.doc)
+              </button>
+
+              <button
+                onClick={handleShareTxt}
+                disabled={exportingKey === 'txt'}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+              >
+                {exportingKey === 'txt' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileText className="w-4 h-4 text-slate-500" />
+                )}
+                TXT
+              </button>
+            </div>
+          </div>
+
           {/* PHOTOS SECTION (Admin: Upload, View, Share, Download, Delete | Viewers: View Only, No Share/Download!) */}
           {(isAdmin || photos.length > 0) && (
             <div className="max-w-4xl mx-auto bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs space-y-4">
@@ -640,7 +780,7 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
                         className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 flex flex-col"
                       >
                         <div
-                          onClick={() => setLightboxPhoto({ id: ph.id, url: src })}
+                          onClick={() => openLightbox({ id: ph.id, url: src })}
                           onContextMenu={(e) => {
                             if (!isAdmin) e.preventDefault();
                           }}
@@ -693,94 +833,6 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
               )}
             </div>
           )}
-
-          {/* BOTTOM EXPORT & DIRECT SHARE BAR (Moved down below the biodata; HTML removed!) */}
-          <div className="max-w-4xl mx-auto bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
-                <Share2 className="w-3.5 h-3.5 text-indigo-600" />
-                Share &amp; Export {activeProfile.name}&apos;s Biodata
-              </span>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Palette className="w-3.5 h-3.5 text-slate-400 mr-0.5" />
-                {(Object.keys(THEME_PREVIEWS) as BiodataTheme[]).map((key) => (
-                  <button
-                    key={key}
-                    onClick={() => setTheme(key)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                      theme === key
-                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {THEME_PREVIEWS[key].label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              <button
-                onClick={handleSharePdf}
-                disabled={exportingKey === 'pdf'}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 shadow-xs cursor-pointer disabled:opacity-60"
-              >
-                {exportingKey === 'pdf' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Share2 className="w-4 h-4" />
-                )}
-                Share PDF
-              </button>
-
-              <button
-                onClick={handleShareWord}
-                disabled={exportingKey === 'word'}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-60"
-              >
-                {exportingKey === 'word' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <FileDown className="w-4 h-4 text-blue-600" />
-                )}
-                Word (.doc)
-              </button>
-
-              <button
-                onClick={handleShareWhatsAppDirect}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#25D366] text-white text-xs font-semibold hover:bg-[#1fb858] shadow-xs cursor-pointer"
-              >
-                <WhatsAppIcon className="w-4 h-4" />
-                WhatsApp
-              </button>
-
-              <button
-                onClick={handleCopyWhatsApp}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                {copied ? (
-                  <Check className="w-4 h-4 text-emerald-600" />
-                ) : (
-                  <Copy className="w-4 h-4 text-emerald-600" />
-                )}
-                {copied ? 'Copied!' : 'WhatsApp Text'}
-              </button>
-
-              <button
-                onClick={handleShareTxt}
-                disabled={exportingKey === 'txt'}
-                className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-60"
-              >
-                {exportingKey === 'txt' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <FileText className="w-4 h-4 text-slate-500" />
-                )}
-                TXT
-              </button>
-            </div>
-          </div>
         </>
       )}
 
@@ -825,15 +877,16 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
       {/* Full-Screen Photo Lightbox */}
       {lightboxPhoto && (
         <div
-          onClick={() => setLightboxPhoto(null)}
+          onClick={closeLightbox}
           onContextMenu={(e) => {
             if (!isAdmin) e.preventDefault();
           }}
           className="fixed inset-0 z-50 bg-black/92 flex flex-col items-center justify-center p-4 gap-4"
         >
           <button
-            onClick={() => setLightboxPhoto(null)}
+            onClick={closeLightbox}
             className="absolute top-4 right-4 p-2.5 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+            aria-label="Close photo"
           >
             <X className="w-6 h-6" />
           </button>
@@ -922,7 +975,7 @@ const EditField: React.FC<{
       type="text"
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-base sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
+      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
     />
   </div>
 );
@@ -934,7 +987,7 @@ const EditableListGroup: React.FC<{
   onAdd: () => void;
   onRemove: (idx: number) => void;
 }> = ({ title, items, onUpdate, onAdd, onRemove }) => (
-  <div className="space-y-2 rounded-xl border border-slate-200 p-3.5 bg-slate-50/50">
+  <div className="space-y-2.5 rounded-xl border border-slate-200 p-3.5 bg-slate-50/50">
     <div className="flex items-center justify-between">
       <span className="text-xs font-semibold text-slate-700">{title}</span>
       <button
@@ -945,31 +998,35 @@ const EditableListGroup: React.FC<{
         <Plus className="w-3.5 h-3.5" /> Add Row
       </button>
     </div>
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       {items.map((item, idx) => (
-        <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+        <div
+          key={idx}
+          className="grid grid-cols-12 gap-2 items-center"
+        >
           <input
             type="text"
             placeholder="Label (e.g. Graduation)"
             value={item.label}
             onChange={(e) => onUpdate(idx, 'label', e.target.value)}
-            className="sm:col-span-4 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-base sm:text-xs text-slate-800"
+            className="col-span-10 sm:col-span-4 rounded-xl border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
           />
+          <button
+            type="button"
+            onClick={() => onRemove(idx)}
+            className="col-span-2 sm:col-span-1 sm:order-3 p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 justify-self-end cursor-pointer"
+            title="Remove row"
+            aria-label="Remove row"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
           <input
             type="text"
             placeholder="Details"
             value={item.value}
             onChange={(e) => onUpdate(idx, 'value', e.target.value)}
-            className="sm:col-span-7 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-base sm:text-xs text-slate-800"
+            className="col-span-12 sm:col-span-7 sm:order-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
           />
-          <button
-            type="button"
-            onClick={() => onRemove(idx)}
-            className="sm:col-span-1 p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 justify-self-end cursor-pointer"
-            title="Remove row"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
         </div>
       ))}
     </div>

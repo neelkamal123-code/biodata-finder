@@ -118,6 +118,31 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
   const [showRawText, setShowRawText] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const openLightbox = (url: string) => {
+    setLightboxUrl(url);
+    if (window.history.state?.__bpNav !== 'lightbox') {
+      window.history.pushState({ __bpNav: 'lightbox' }, '');
+    }
+  };
+
+  const closeLightbox = () => {
+    setLightboxUrl(null);
+    if (window.history.state?.__bpNav === 'lightbox') {
+      window.history.back();
+    }
+  };
+
+  useEffect(() => {
+    if (!lightboxUrl) return;
+    const onPopState = (e: PopStateEvent) => {
+      if (e.state?.__bpNav !== 'lightbox') {
+        setLightboxUrl(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [lightboxUrl]);
+
   // Lock background page scrolling while drawer is open (fixes mobile double-scroll!)
   useEffect(() => {
     if (!record) return;
@@ -196,7 +221,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     setTimeout(() => setCopiedKey(null), 1600);
   };
 
-  const handleShareWhatsApp = async () => {
+  const handleShareNative = async () => {
     const text = buildGroomWhatsAppText(record);
     // Use native mobile share sheet when supported (great on phones!)
     if (navigator.share) {
@@ -206,11 +231,16 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
           text,
         });
         return;
-      } catch {
-        // user cancelled or unsupported — fall through to clipboard copy
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+        // fall through to clipboard copy if share failed
       }
     }
-    copyText(text, 'wa', 'Biodata copied — ready to paste in WhatsApp');
+    copyText(text, 'wa', 'Biodata copied — ready to share');
+  };
+
+  const handleCopyWhatsApp = () => {
+    copyText(buildGroomWhatsAppText(record), 'wa', 'Biodata copied — ready to paste in WhatsApp');
   };
 
   const handleAutoSearch = async () => {
@@ -486,7 +516,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                         onChange={(e) =>
                           setBioForm((f) => ({ ...f, forPerson: e.target.value as ForPerson }))
                         }
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-800 bg-white"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2.5 sm:py-2 text-base sm:text-sm text-slate-800 bg-white focus:outline-none focus:border-indigo-500"
                       >
                         {FOR_PERSON_OPTIONS.map((p) => (
                           <option key={p} value={p}>
@@ -524,7 +554,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                           type="text"
                           value={(bioForm[key] as string) || ''}
                           onChange={(e) => setBioForm((f) => ({ ...f, [key]: e.target.value }))}
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 sm:py-2 text-base sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                     ))}
@@ -536,7 +566,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                         rows={3}
                         value={bioForm.moreInfo || ''}
                         onChange={(e) => setBioForm((f) => ({ ...f, moreInfo: e.target.value }))}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 sm:py-2 text-base sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
                       />
                     </div>
                   </div>
@@ -685,13 +715,20 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                     </div>
                   )}
 
-                  {/* Share & Export Bar — AT THE BOTTOM (opens native Share Tray on mobile; no online links included!) */}
+                  {/* Share & Export Bar — AT THE BOTTOM (symmetrical 2x3 / 3x2 grid; opens native Share Tray on mobile; no online links included!) */}
                   <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/50 p-4 space-y-2.5">
                     <div className="text-xs font-bold uppercase tracking-wider text-indigo-900 flex items-center gap-1.5">
                       <Share2 className="w-3.5 h-3.5 text-indigo-600" />
                       Share This Biodata
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <button
+                        onClick={handleShareNative}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 cursor-pointer shadow-2xs"
+                      >
+                        <Share2 className="w-4 h-4" />
+                        Share
+                      </button>
                       <button
                         onClick={() => openWhatsAppDirect(buildGroomWhatsAppText(record))}
                         className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#25D366] text-white text-xs font-semibold hover:bg-[#1fb858] cursor-pointer shadow-2xs"
@@ -700,7 +737,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                         WhatsApp
                       </button>
                       <button
-                        onClick={handleShareWhatsApp}
+                        onClick={handleCopyWhatsApp}
                         className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
                       >
                         {copiedKey === 'wa' ? (
@@ -715,9 +752,9 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                           const res = await shareOrDownloadGroomPdf(record);
                           if (res === 'downloaded') onToast(`Saved PDF for ${record.name}`);
                         }}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-indigo-200 bg-white text-indigo-700 text-xs font-semibold hover:bg-indigo-50 cursor-pointer"
                       >
-                        <Share2 className="w-4 h-4" />
+                        <FileDown className="w-4 h-4" />
                         Share PDF
                       </button>
                       <button
@@ -735,7 +772,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                           const res = await shareOrDownloadGroomText(record);
                           if (res === 'downloaded') onToast(`Saved text file for ${record.name}`);
                         }}
-                        className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
                       >
                         <FileText className="w-4 h-4 text-slate-600" />
                         TXT
@@ -884,7 +921,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                           className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 flex flex-col"
                         >
                           <div
-                            onClick={() => setLightboxUrl(src)}
+                            onClick={() => openLightbox(src)}
                             onContextMenu={(e) => {
                               if (!isAdmin) e.preventDefault();
                             }}
@@ -1382,7 +1419,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                       value={notesInput}
                       onChange={(e) => setNotesInput(e.target.value)}
                       placeholder="Add call notes, feedback, or follow-up details..."
-                      className="w-full rounded-xl border border-slate-300 bg-white p-3.5 text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
+                      className="w-full rounded-xl border border-slate-300 bg-white p-3.5 text-base sm:text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
                     />
                     <div className="flex justify-end">
                       <button
@@ -1447,15 +1484,16 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
       {/* Tap-to-Zoom Photo Lightbox */}
       {lightboxUrl && (
         <div
-          onClick={() => setLightboxUrl(null)}
+          onClick={closeLightbox}
           onContextMenu={(e) => {
             if (!isAdmin) e.preventDefault();
           }}
           className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
         >
           <button
-            onClick={() => setLightboxUrl(null)}
+            onClick={closeLightbox}
             className="absolute top-4 right-4 p-2.5 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+            aria-label="Close photo"
           >
             <X className="w-6 h-6" />
           </button>

@@ -271,7 +271,7 @@ export const DriveSyncModal: React.FC<DriveSyncModalProps> = ({
                     value={webhookInput}
                     onChange={(e) => setWebhookInput(e.target.value)}
                     placeholder="https://script.google.com/macros/s/.../exec"
-                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 sm:py-1.5 text-base sm:text-xs text-slate-800"
                   />
                   <button
                     onClick={handleSaveWebhook}

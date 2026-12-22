@@ -21,6 +21,14 @@
     overflow-x: clip;
     max-width: 100%;
   }
+  /* Prevent mobile browsers (especially iOS Safari) from auto-zooming on input/textarea/select focus */
+  @media (max-width: 639px) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
 }
 
 /* Custom subtle scrollbars */

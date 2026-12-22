@@ -305,14 +305,14 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
               placeholder={EXAMPLE_PLACEHOLDER}
               className="flex-1 min-h-[180px] sm:min-h-[250px] w-full rounded-xl border border-slate-300 bg-slate-50/60 p-3.5 text-base sm:text-sm text-slate-800 font-mono leading-relaxed focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 resize-none"
             />
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs text-slate-500">For:</span>
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 pt-1">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2.5 sm:gap-3">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-xs text-slate-500 shrink-0">For:</span>
                   <select
                     value={defaultForPerson}
                     onChange={(e) => setDefaultForPerson(e.target.value as ForPerson)}
-                    className="text-xs font-medium rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                    className="w-full sm:w-auto text-base sm:text-xs font-medium rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
                   >
                     {FOR_PERSON_OPTIONS.map((p) => (
                       <option key={p} value={p}>
@@ -321,12 +321,12 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
                     ))}
                   </select>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs text-slate-500">Status:</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-xs text-slate-500 shrink-0">Status:</span>
                   <select
                     value={defaultStatus}
                     onChange={(e) => setDefaultStatus(e.target.value as TrackingStatus)}
-                    className="text-xs font-medium rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                    className="w-full sm:w-auto text-base sm:text-xs font-medium rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
                   >
                     {STATUS_OPTIONS.map((s) => (
                       <option key={s} value={s}>
@@ -532,7 +532,7 @@ export const AddBiodataModal: React.FC<AddBiodataModalProps> = ({ open, onClose,
                           value={draft.moreInfo}
                           placeholder="—"
                           onChange={(e) => updateDraftField(idx, 'moreInfo', e.target.value)}
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20"
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 sm:py-1.5 text-base sm:text-xs text-slate-800 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20"
                         />
                       </div>
                     </div>
@@ -589,7 +589,7 @@ const PreviewInput: React.FC<{
       readOnly={readOnly}
       onChange={(e) => onChange?.(e.target.value)}
       placeholder="—"
-      className={`w-full rounded-lg border px-2.5 py-1.5 text-xs ${
+      className={`w-full rounded-lg border px-2.5 py-2 sm:py-1.5 text-base sm:text-xs ${
         readOnly
           ? 'bg-slate-50 border-slate-200 text-slate-600'
           : 'bg-white border-slate-200 text-slate-800 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20'

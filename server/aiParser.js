@@ -148,9 +148,14 @@ const SUMMARY_SCHEMA = {
   required: ['content'],
 };
 
+const PLACEHOLDER_VALUE_RE =
+  /^(?:not\s*(?:specified|mentioned|available|known|given|provided|applicable|disclosed|shared)|unspecified|unknown|n\s*\/\s*a|na|none|nil|null|[-–—]+)\.?$/i;
+
 function cleanStr(v) {
   if (typeof v !== 'string') return '';
-  return v.trim();
+  const trimmed = v.trim();
+  if (!trimmed || PLACEHOLDER_VALUE_RE.test(trimmed)) return '';
+  return trimmed;
 }
 
 function parseDataUrl(dataUrl) {

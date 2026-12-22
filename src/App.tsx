@@ -84,6 +84,42 @@ function getStatusCount(summary: SummaryStats, status: TrackingStatus): number {
   }
 }
 
+const PLACEHOLDER_LOCATION_RE =
+  /^(?:not\s*(?:specified|mentioned|available|known|given|provided|applicable|disclosed|shared)|unspecified|unknown|n\s*\/\s*a|na|none|nil|null|[-–—._,\s]+)(?:\s*[\/,;|-]\s*(?:not\s*(?:specified|mentioned|available|known|given|provided|applicable|disclosed|shared)|unspecified|unknown|n\s*\/\s*a|na|none|nil|null))*\.?$/i;
+
+function cleanLocationValue(val?: string | null): string {
+  if (!val) return '';
+  const trimmed = val.replace(/\s+/g, ' ').trim();
+  if (!trimmed || PLACEHOLDER_LOCATION_RE.test(trimmed)) return '';
+  return trimmed;
+}
+
+function getDisplayLocation(r: BiodataRecord): string {
+  const fromAddress = cleanLocationValue(r.address);
+  if (fromAddress) return fromAddress;
+
+  const fromPob = cleanLocationValue(r.pob);
+  if (fromPob) return fromPob;
+
+  if (r.moreInfo) {
+    const match = r.moreInfo.match(
+      /^(?:(?:current|present|permanent|family|native|work|job|residential)\s+)?(?:location|city|address|residence|hometown|home\s*town|native\s*place|village|living\s*(?:in|at)|lives?\s*(?:in|at)|residing\s*(?:in|at)|based\s*(?:in|at)|posted\s*(?:in|at))\s*[:=\-–—]+\s*(.+)$/im
+    );
+    const fromMore = cleanLocationValue(match?.[1]);
+    if (fromMore) return fromMore;
+  }
+
+  if (r.rawText) {
+    const match = r.rawText.match(
+      /(?:^|\n)\s*(?:\d{1,2}\s*[.)\-:]\s*)?(?:(?:current|present|permanent|family|native|residential)\s+)?(?:address|location|city|residence|hometown|living\s*(?:in|at)|residing\s*(?:in|at)|native\s*(?:place|village))\s*[:=\-–—]+\s*([^\n]+)/i
+    );
+    const fromRaw = cleanLocationValue(match?.[1]);
+    if (fromRaw) return fromRaw;
+  }
+
+  return '';
+}
+
 export function App() {
   const [role, setRole] = useState<UserRole | 'checking'>('checking');
   const [adminModalOpen, setAdminModalOpen] = useState(false);
@@ -228,8 +264,7 @@ export function App() {
     );
 
     if (created.length === 1) {
-      setSelectedId(created[0].id);
-      setDrawerTab(autoSearch ? 'finder' : 'biodata');
+      openDrawer(created[0].id, autoSearch ? 'finder' : 'biodata');
       if (autoSearch) {
         api
           .searchProfiles(created[0].id)
@@ -257,7 +292,7 @@ export function App() {
       setSummary(recomputeSummary(next));
       return next;
     });
-    if (selectedId === id) setSelectedId(null);
+    if (selectedId === id) closeDrawer();
     showToast('Profile deleted & Sheet updated');
   };
 
@@ -270,9 +305,114 @@ export function App() {
   };
 
   const openDrawer = (id: string, tab: DrawerTab = 'biodata') => {
+    const currNav = window.history.state?.__bpNav;
+    if (currNav === 'drawer' || currNav === 'modal') {
+      window.history.replaceState({ __bpNav: 'drawer', recordId: id }, '');
+    } else {
+      window.history.pushState({ __bpNav: 'drawer', recordId: id }, '');
+    }
     setSelectedId(id);
     setDrawerTab(tab);
   };
+
+  const closeDrawer = () => {
+    setSelectedId(null);
+    const currNav = window.history.state?.__bpNav;
+    if (currNav === 'drawer') {
+      window.history.back();
+    } else if (currNav === 'lightbox') {
+      window.history.go(-2);
+    }
+  };
+
+  const openModal = (modal: 'add' | 'admin' | 'sync') => {
+    const currNav = window.history.state?.__bpNav;
+    if (currNav === 'modal') {
+      window.history.replaceState({ __bpNav: 'modal', modal }, '');
+    } else {
+      window.history.pushState({ __bpNav: 'modal', modal }, '');
+    }
+    if (modal === 'add') setAddModalOpen(true);
+    else if (modal === 'admin') setAdminModalOpen(true);
+    else if (modal === 'sync') setSyncModalOpen(true);
+  };
+
+  const closeModal = (modal: 'add' | 'admin' | 'sync') => {
+    if (modal === 'add') setAddModalOpen(false);
+    else if (modal === 'admin') setAdminModalOpen(false);
+    else if (modal === 'sync') setSyncModalOpen(false);
+    if (window.history.state?.__bpNav === 'modal' && window.history.state?.modal === modal) {
+      window.history.back();
+    }
+  };
+
+  const isAuthenticated = role === 'admin' || role === 'viewer';
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    if (window.history.state?.__bpNav !== 'home') {
+      window.history.replaceState({ __bpNav: 'sentinel' }, '');
+      window.history.pushState({ __bpNav: 'home' }, '');
+    }
+
+    let gestureActivated = false;
+    const ensureGestureGuard = () => {
+      if (gestureActivated) return;
+      gestureActivated = true;
+      if (window.history.state?.__bpNav === 'home' && !window.history.state?.activated) {
+        window.history.pushState({ __bpNav: 'home', activated: true }, '');
+      }
+    };
+
+    const handlePopState = (event: PopStateEvent) => {
+      const nav = event.state?.__bpNav;
+      if (nav === 'lightbox') return;
+
+      if (nav === 'drawer') {
+        if (event.state?.recordId) {
+          setSelectedId(event.state.recordId);
+        }
+        setAddModalOpen(false);
+        setAdminModalOpen(false);
+        setSyncModalOpen(false);
+        return;
+      }
+
+      if (nav === 'modal') {
+        setSelectedId(null);
+        setAddModalOpen(event.state?.modal === 'add');
+        setAdminModalOpen(event.state?.modal === 'admin');
+        setSyncModalOpen(event.state?.modal === 'sync');
+        return;
+      }
+
+      if (nav === 'home') {
+        setSelectedId(null);
+        setAddModalOpen(false);
+        setAdminModalOpen(false);
+        setSyncModalOpen(false);
+        return;
+      }
+
+      // Homepage back-button guard: stay on homepage when Back is pressed at root
+      setSelectedId(null);
+      setAddModalOpen(false);
+      setAdminModalOpen(false);
+      setSyncModalOpen(false);
+      window.history.pushState({ __bpNav: 'home', activated: gestureActivated }, '');
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('pointerdown', ensureGestureGuard, { passive: true, once: true });
+    window.addEventListener('keydown', ensureGestureGuard, { passive: true, once: true });
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('pointerdown', ensureGestureGuard);
+      window.removeEventListener('keydown', ensureGestureGuard);
+    };
+  }, [isAuthenticated]);
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -386,7 +526,7 @@ export function App() {
               {isAdmin && (
                 <div className="flex items-center gap-2 text-[11px] text-slate-500">
                   <button
-                    onClick={() => setSyncModalOpen(true)}
+                    onClick={() => openModal('sync')}
                     className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:underline cursor-pointer"
                   >
                     <Cloud className="w-3 h-3" />
@@ -417,7 +557,7 @@ export function App() {
                   <Download className="w-3.5 h-3.5" /> CSV
                 </a>
                 <button
-                  onClick={() => setAddModalOpen(true)}
+                  onClick={() => openModal('add')}
                   className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs sm:text-sm font-semibold hover:bg-indigo-700 shadow-xs cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
@@ -427,7 +567,7 @@ export function App() {
             )}
 
             <button
-              onClick={() => setAdminModalOpen(true)}
+              onClick={() => openModal('admin')}
               title={isAdmin ? 'Admin Mode Active' : 'Admin Login'}
               className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                 isAdmin
@@ -545,7 +685,7 @@ export function App() {
                   value={sortMode}
                   onChange={(e) => setSortMode(e.target.value as SortMode)}
                   aria-label="Sort profiles"
-                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-sm font-medium text-slate-700 focus:outline-none focus:border-indigo-400"
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-base sm:text-sm font-medium text-slate-700 focus:outline-none focus:border-indigo-400"
                 >
                   <option value="newest">Newest</option>
                   <option value="name">A–Z</option>
@@ -662,7 +802,7 @@ export function App() {
                 </p>
                 {isAdmin && records.length === 0 && (
                   <button
-                    onClick={() => setAddModalOpen(true)}
+                    onClick={() => openModal('add')}
                     className="mt-3 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" /> Add First Biodata
@@ -733,7 +873,7 @@ export function App() {
                                 </td>
                                 <td className="py-3.5 px-4 align-top max-w-[230px]">
                                   <div className="text-xs text-slate-700 line-clamp-2">
-                                    {r.address || r.pob || '—'}
+                                    {getDisplayLocation(r) || '—'}
                                   </div>
                                   {r.mobile && (
                                     <div className="mt-1.5 flex items-center gap-1.5">
@@ -838,12 +978,13 @@ export function App() {
                     const photoCount = r.photos?.length || 0;
                     const coverPhoto = r.photos?.[0];
                     const isNotRequired = r.status === 'Not Required';
+                    const cardLocation = getDisplayLocation(r);
 
                     return (
                       <div
                         key={r.id}
                         onClick={() => openDrawer(r.id, 'biodata')}
-                        className={`relative overflow-hidden bg-white rounded-2xl border pl-4 pr-4 py-3.5 shadow-2xs hover:shadow-md hover:border-indigo-300 active:scale-[0.99] transition-all cursor-pointer ${
+                        className={`relative overflow-hidden bg-white rounded-2xl border pl-4 pr-4 py-3.5 shadow-2xs hover:shadow-md hover:border-indigo-300 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between h-full ${
                           isNotRequired
                             ? 'border-rose-200/80 opacity-65 hover:opacity-90'
                             : 'border-slate-200'
@@ -876,7 +1017,7 @@ export function App() {
                           </svg>
                         )}
 
-                        <div className="space-y-2">
+                        <div className="space-y-2 flex-1">
                           {/* Top Row: Optional Cover Photo + Name + Clean Status Color Dot */}
                           <div className="flex items-start justify-between gap-2.5">
                             <div className="flex items-start gap-3 min-w-0">
@@ -891,7 +1032,7 @@ export function App() {
                                 <h3 className="text-base font-bold text-slate-900 leading-snug truncate">
                                   {r.name}
                                 </h3>
-                                <p className="text-xs sm:text-sm text-slate-600 mt-0.5 font-medium">
+                                <p className="text-xs sm:text-sm text-slate-600 mt-0.5 font-medium line-clamp-2">
                                   {[
                                     r.age !== null ? `${r.age} yrs` : '',
                                     r.height,
@@ -934,26 +1075,26 @@ export function App() {
                               )}
                             </div>
                           )}
+                        </div>
 
-                          {/* Bottom Compact Meta Row: City + For Tag (+ Photo count if any) */}
-                          <div className="flex items-center justify-between gap-2 pt-0.5 text-xs text-slate-500">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {(r.pob || r.address) && (
-                                <>
-                                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                  <span className="truncate">{r.pob || r.address}</span>
-                                </>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {photoCount > 0 && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
-                                  <Camera className="w-3 h-3 text-indigo-500" />
-                                  {photoCount}
-                                </span>
-                              )}
-                              <ForPersonBadge value={r.forPerson} />
-                            </div>
+                        {/* Bottom Compact Meta Row: City + For Tag (+ Photo count if any) */}
+                        <div className="flex items-center justify-between gap-2 pt-2.5 text-xs text-slate-500">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {cardLocation && (
+                              <>
+                                <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                <span className="truncate">{cardLocation}</span>
+                              </>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {photoCount > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
+                                <Camera className="w-3 h-3 text-indigo-500" />
+                                {photoCount}
+                              </span>
+                            )}
+                            <ForPersonBadge value={r.forPerson} />
                           </div>
                         </div>
                       </div>
@@ -970,14 +1111,14 @@ export function App() {
       <AdminLoginModal
         open={adminModalOpen}
         role={role}
-        onClose={() => setAdminModalOpen(false)}
+        onClose={() => closeModal('admin')}
         onRoleChanged={handleRoleChange}
       />
 
       {isAdmin && (
         <AddBiodataModal
           open={addModalOpen}
-          onClose={() => setAddModalOpen(false)}
+          onClose={() => closeModal('add')}
           onCreated={handleCreated}
         />
       )}
@@ -986,7 +1127,7 @@ export function App() {
         record={selectedRecord}
         isAdmin={isAdmin}
         initialTab={drawerTab}
-        onClose={() => setSelectedId(null)}
+        onClose={closeDrawer}
         onUpdated={handleRecordUpdated}
         onDeleted={handleRecordDeleted}
         onToast={showToast}
@@ -997,7 +1138,7 @@ export function App() {
           open={syncModalOpen}
           config={syncConfig}
           appsScriptTemplate={appsScriptTemplate}
-          onClose={() => setSyncModalOpen(false)}
+          onClose={() => closeModal('sync')}
           onConfigUpdated={setSyncConfig}
           onPulled={(nextRecords, nextSummary, updatedCount) => {
             setRecords(nextRecords);

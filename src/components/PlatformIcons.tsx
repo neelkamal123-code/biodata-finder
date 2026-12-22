@@ -204,13 +204,13 @@ export const ForPersonSelect: React.FC<{
 }> = ({ value, onChange }) => {
   const style = FOR_PERSON_STYLES[value] || FOR_PERSON_STYLES.Both;
   return (
-    <div className="relative inline-flex items-center">
+    <div className="relative inline-flex items-center max-w-full">
       <select
         value={value}
         onClick={(e) => e.stopPropagation()}
         onChange={(e) => onChange(e.target.value as ForPerson)}
         aria-label="Profile intended for"
-        className={`appearance-none cursor-pointer rounded-full border font-medium pl-3 pr-7 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400 ${style}`}
+        className={`appearance-none cursor-pointer rounded-full border font-medium pl-3 pr-7 py-1 text-base sm:text-xs leading-snug focus:outline-none focus:ring-2 focus:ring-indigo-400 max-w-full ${style}`}
       >
         <option value="Both" className="bg-white text-slate-900">For Both</option>
         <option value="Shweta" className="bg-white text-slate-900">For Shweta</option>
@@ -230,7 +230,7 @@ export const StatusSelect: React.FC<{
   const style = STATUS_STYLES[value] || STATUS_STYLES.New;
 
   return (
-    <div className="relative inline-flex items-center">
+    <div className="relative inline-flex items-center max-w-full">
       <span
         className={`pointer-events-none absolute left-2.5 w-2 h-2 rounded-full ${style.dot}`}
       />
@@ -240,10 +240,10 @@ export const StatusSelect: React.FC<{
         onClick={(e) => e.stopPropagation()}
         onChange={(e) => onChange(e.target.value as TrackingStatus)}
         aria-label="Tracking status"
-        className={`appearance-none cursor-pointer rounded-full border font-medium transition-colors focus:outline-none focus:ring-2 ${
+        className={`appearance-none cursor-pointer rounded-full border font-medium leading-snug transition-colors focus:outline-none focus:ring-2 max-w-full ${
           style.select
         } ${style.ring} ${
-          compact ? 'pl-6 pr-7 py-1 text-xs' : 'pl-6.5 pr-8 py-1.5 text-xs'
+          compact ? 'pl-6 pr-7 py-1 text-base sm:text-xs' : 'pl-6.5 pr-8 py-1.5 text-base sm:text-xs'
         }`}
       >
         {STATUS_OPTIONS.map((opt) => (
