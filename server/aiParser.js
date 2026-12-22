@@ -1,8 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
 import { calculateAge, parseBiodataText, splitBulkBiodatas } from './parser.js';
 
-const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
-const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
 const PARSE_SYSTEM_INSTRUCTION = `You are an expert Indian matrimonial biodata organizer and OCR parser.
 Your job is to read ANY input — messy text, WhatsApp chat forwards with timestamps (e.g. "[6:21 pm, 16/12/2026] Neel:"), numbered lists, Hinglish/Hindi notes, AND/OR uploaded biodata screenshots, photos, or PDF pages — and cleanly arrange EVERY single piece of information into the exact structured placeholders below.
@@ -172,7 +172,7 @@ function parseDataUrl(dataUrl) {
   return { mimeType: match[1].toLowerCase(), base64: match[2] };
 }
 
-function toMediaContentBlock(item) {
+function toMediaContentBlock(item, resolution) {
   let mimeType = (item?.mimeType || '').toLowerCase();
   let base64 = item?.base64 || '';
 
@@ -186,11 +186,15 @@ function toMediaContentBlock(item) {
   if (!mimeType || !base64) return null;
 
   if (mimeType.startsWith('image/')) {
-    return {
+    const block = {
       type: 'image',
       data: base64,
       mime_type: mimeType,
     };
+    if (typeof resolution === 'string' && resolution) {
+      block.resolution = resolution;
+    }
+    return block;
   }
   if (
     mimeType === 'application/pdf' ||
@@ -254,6 +258,9 @@ async function runStructuredInteraction({ apiKey, model, systemInstruction, inpu
         store: false,
         system_instruction: systemInstruction,
         input,
+        generation_config: {
+          thinking_level: 'minimal',
+        },
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -286,7 +293,10 @@ export async function parseBiodatasWithGemini(rawText = '', options = {}) {
 
   const trimmedText = (rawText || '').trim();
   const attachments = Array.isArray(options.attachments) ? options.attachments : [];
-  const mediaBlocks = attachments.map(toMediaContentBlock).filter(Boolean).slice(0, 8);
+  const mediaBlocks = attachments
+    .map((item) => toMediaContentBlock(item, 'medium'))
+    .filter(Boolean)
+    .slice(0, 8);
 
   if (!trimmedText && mediaBlocks.length === 0) {
     throw new Error('Provide raw biodata text or upload at least one image/PDF.');
@@ -387,7 +397,7 @@ export async function generateCandidateSummaryWithGemini(record, mediaItems = []
   };
 
   const mediaBlocks = (Array.isArray(mediaItems) ? mediaItems : [])
-    .map(toMediaContentBlock)
+    .map((item) => toMediaContentBlock(item, 'medium'))
     .filter(Boolean)
     .slice(0, 8);
 
