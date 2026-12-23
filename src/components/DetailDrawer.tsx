@@ -143,16 +143,6 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     return () => window.removeEventListener('popstate', onPopState);
   }, [lightboxUrl]);
 
-  // Lock background page scrolling while drawer is open (fixes mobile double-scroll!)
-  useEffect(() => {
-    if (!record) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [record]);
-
   useEffect(() => {
     // Viewers never access the Admin-only Profile Finder tab
     if (!isAdmin && initialTab === 'finder') {
@@ -420,6 +410,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
   };
 
   const photos = record.photos || [];
+  const firstPhoto = photos[0] || null;
   const savedPlatforms = PLATFORMS.filter((p) => Boolean(record.profiles?.[p]));
   const totalCandidates = isAdmin
     ? PLATFORMS.reduce((sum, p) => sum + (record.discoveredCandidates?.[p]?.length || 0), 0)
@@ -433,38 +424,20 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
         {/* Drawer Header */}
         <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-slate-200 bg-slate-50/90 shrink-0">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
-                  {record.name}
-                </h2>
-                {record.age !== null && (
-                  <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-800">
-                    {record.age} yrs
-                  </span>
-                )}
-                {record.height && (
-                  <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-800">
-                    {record.height}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 flex-wrap mt-2">
-                {isAdmin ? (
-                  <>
-                    <StatusSelect value={record.status} onChange={handleStatusChange} compact />
-                    <ForPersonSelect
-                      value={record.forPerson || 'Both'}
-                      onChange={handleForPersonChange}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <StatusPill value={record.status} />
-                    <ForPersonBadge value={record.forPerson} />
-                  </>
-                )}
-              </div>
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
+                {record.name}
+              </h2>
+              {record.age !== null && (
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-800">
+                  {record.age} yrs
+                </span>
+              )}
+              {record.height && (
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-800">
+                  {record.height}
+                </span>
+              )}
             </div>
 
             <button
@@ -474,6 +447,41 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
             >
               <X className="w-5 h-5" />
             </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 mt-2">
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              {isAdmin ? (
+                <>
+                  <StatusSelect value={record.status} onChange={handleStatusChange} compact />
+                  <ForPersonSelect
+                    value={record.forPerson || 'Both'}
+                    onChange={handleForPersonChange}
+                  />
+                </>
+              ) : (
+                <>
+                  <StatusPill value={record.status} />
+                  <ForPersonBadge value={record.forPerson} />
+                </>
+              )}
+            </div>
+
+            {firstPhoto && (
+              <div
+                onContextMenu={(e) => e.preventDefault()}
+                className="w-8 h-8 rounded-full overflow-hidden border border-slate-200 bg-slate-100 shrink-0 select-none pointer-events-none shadow-2xs"
+                style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
+                aria-hidden="true"
+              >
+                <img
+                  src={`/api/photos/${encodeURIComponent(firstPhoto.id)}`}
+                  alt=""
+                  draggable={false}
+                  className="w-full h-full object-cover pointer-events-none select-none"
+                />
+              </div>
+            )}
           </div>
 
           {/* Tabs: 3 clean tabs for Viewers, 4 tabs (+ dedicated Profile Finder) for Admin */}

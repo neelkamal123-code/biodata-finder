@@ -138,6 +138,17 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
     }
   }, [activeProfile?.id]);
 
+  useEffect(() => {
+    if (!lightboxPhoto) return;
+    const onPopState = (e: PopStateEvent) => {
+      if (e.state?.__bpNav !== 'lightbox') {
+        setLightboxPhoto(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [lightboxPhoto]);
+
   if (!activeProfile) {
     return (
       <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-sm text-slate-500">
@@ -162,17 +173,6 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
       window.history.back();
     }
   };
-
-  useEffect(() => {
-    if (!lightboxPhoto) return;
-    const onPopState = (e: PopStateEvent) => {
-      if (e.state?.__bpNav !== 'lightbox') {
-        setLightboxPhoto(null);
-      }
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [lightboxPhoto]);
 
   const handleCopyWhatsApp = () => {
     navigator.clipboard.writeText(buildWhatsAppText(activeProfile));
@@ -529,6 +529,30 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
         </div>
       ) : (
         <>
+          {/* THEME SELECTION BAR (Above Shweta / Suchita's biodata) */}
+          <div className="max-w-4xl mx-auto bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+              <Palette className="w-3.5 h-3.5 text-indigo-600" />
+              Biodata Theme
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(Object.keys(THEME_PREVIEWS) as BiodataTheme[]).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTheme(key)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    theme === key
+                      ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {THEME_PREVIEWS[key].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* BEAUTIFUL FORMATTED PREVIEW SHEET */}
           <div className={`max-w-4xl mx-auto rounded-2xl border-2 ${t.outerBorder} ${t.pageBg} p-2 sm:p-2.5 shadow-md`}>
             <div className={`rounded-xl border ${t.innerBorder} p-4 sm:p-8 space-y-5`}>
@@ -618,30 +642,13 @@ export const OurBiodatasSection: React.FC<OurBiodatasSectionProps> = ({
             </div>
           </div>
 
-          {/* DIRECT SHARE & EXPORT BAR (Right below Shweta / Suchita's biodata, symmetrical 2x3 / 3x2 grid) */}
+          {/* DIRECT SHARE & EXPORT BAR (Below Shweta / Suchita's biodata only) */}
           <div className="max-w-4xl mx-auto bg-white rounded-2xl border border-indigo-200/80 p-4 sm:p-5 shadow-2xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center justify-between gap-2.5">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-900">
                 <Share2 className="w-3.5 h-3.5 text-indigo-600" />
                 Share &amp; Export {activeProfile.name}&apos;s Biodata
               </span>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Palette className="w-3.5 h-3.5 text-slate-400 mr-0.5 hidden sm:inline" />
-                {(Object.keys(THEME_PREVIEWS) as BiodataTheme[]).map((key) => (
-                  <button
-                    key={key}
-                    onClick={() => setTheme(key)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                      theme === key
-                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {THEME_PREVIEWS[key].label}
-                  </button>
-                ))}
-              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">

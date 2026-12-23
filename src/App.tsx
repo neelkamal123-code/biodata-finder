@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -20,6 +20,8 @@ import {
   Camera,
   Loader2,
   X,
+  Share2,
+  Link2,
 } from 'lucide-react';
 import { api } from './api';
 import type {
@@ -120,7 +122,50 @@ function getDisplayLocation(r: BiodataRecord): string {
   return '';
 }
 
+function getSharedProfileIdFromUrl(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get('profile')?.trim();
+    if (fromQuery) return fromQuery;
+    const pathMatch = window.location.pathname.match(/^\/profile\/([^/]+)$/);
+    if (pathMatch?.[1]) return decodeURIComponent(pathMatch[1]);
+  } catch {
+    // ignore URL parsing errors
+  }
+  return null;
+}
+
+function getCleanBaseUrl(): string {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('profile');
+    if (/^\/profile\/[^/]+$/.test(url.pathname)) {
+      url.pathname = '/';
+    }
+    return `${url.pathname}${url.search}${url.hash}` || '/';
+  } catch {
+    return '/';
+  }
+}
+
+function buildProfileShareUrl(recordId: string): string {
+  const url = new URL('/', window.location.origin);
+  url.searchParams.set('profile', recordId);
+  return url.toString();
+}
+
+const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2m5.81 13.99c-.25.7-1.44 1.34-1.99 1.42-.51.08-1.16.11-1.87-.12-.43-.14-.99-.32-1.7-.63-2.99-1.29-4.94-4.31-5.09-4.51-.15-.2-1.22-1.62-1.22-3.09 0-1.47.77-2.2 1.04-2.5.27-.3.6-.37.8-.37h.58c.19 0 .44-.07.69.52.25.6.85 2.07.92 2.22.07.15.12.32.02.52-.1.2-.15.32-.3.5-.15.17-.31.38-.45.51-.15.15-.3.31-.13.61.17.3.77 1.27 1.65 2.06 1.14 1.02 2.1 1.33 2.4 1.48.3.15.47.12.65-.08.17-.2.75-.87.95-1.17.2-.3.4-.25.67-.15.27.1 1.74.82 2.04.97.3.15.5.22.57.35.08.12.08.72-.17 1.42z" />
+  </svg>
+);
+
 export function App() {
+  const pendingSharedProfileIdRef = useRef<string | null>(getSharedProfileIdFromUrl());
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
   const [role, setRole] = useState<UserRole | 'checking'>('checking');
   const [adminModalOpen, setAdminModalOpen] = useState(false);
 
@@ -144,6 +189,8 @@ export function App() {
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('biodata');
+  const [shareSheetRecordId, setShareSheetRecordId] = useState<string | null>(null);
+  const [shareLinkCopied, setShareLinkCopied] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -205,11 +252,13 @@ export function App() {
 
   const handleRoleChange = (nextRole: UserRole) => {
     setRole(nextRole);
+    setShareSheetRecordId(null);
     if (nextRole === 'none') {
       setRecords([]);
       setFamilyProfiles([]);
       setSelectedId(null);
       setSyncConfig(null);
+      setActiveSection('grooms');
     } else {
       if (nextRole === 'viewer' && statusFilter === 'MISSING_PROFILES') {
         setStatusFilter('ALL');
@@ -304,16 +353,17 @@ export function App() {
     setTimeout(() => setCopiedId(null), 1500);
   };
 
-  const openDrawer = (id: string, tab: DrawerTab = 'biodata') => {
+  const openDrawer = useCallback((id: string, tab: DrawerTab = 'biodata') => {
     const currNav = window.history.state?.__bpNav;
     if (currNav === 'drawer' || currNav === 'modal') {
       window.history.replaceState({ __bpNav: 'drawer', recordId: id }, '');
     } else {
       window.history.pushState({ __bpNav: 'drawer', recordId: id }, '');
     }
+    setShareSheetRecordId(null);
     setSelectedId(id);
     setDrawerTab(tab);
-  };
+  }, []);
 
   const closeDrawer = () => {
     setSelectedId(null);
@@ -325,24 +375,92 @@ export function App() {
     }
   };
 
-  const openModal = (modal: 'add' | 'admin' | 'sync') => {
-    const currNav = window.history.state?.__bpNav;
-    if (currNav === 'modal') {
-      window.history.replaceState({ __bpNav: 'modal', modal }, '');
+  const switchSection = (next: 'grooms' | 'our-biodatas') => {
+    if (next === activeSection) return;
+    setActiveSection(next);
+    if (next === 'our-biodatas') {
+      if (window.history.state?.__bpNav !== 'our-biodatas') {
+        window.history.pushState({ __bpNav: 'our-biodatas' }, '');
+      }
     } else {
-      window.history.pushState({ __bpNav: 'modal', modal }, '');
+      if (window.history.state?.__bpNav === 'our-biodatas') {
+        window.history.back();
+      }
     }
-    if (modal === 'add') setAddModalOpen(true);
-    else if (modal === 'admin') setAdminModalOpen(true);
-    else if (modal === 'sync') setSyncModalOpen(true);
   };
 
-  const closeModal = (modal: 'add' | 'admin' | 'sync') => {
+  const openModal = (modal: 'add' | 'admin' | 'sync' | 'share', shareRecordId?: string) => {
+    const currNav = window.history.state?.__bpNav;
+    const statePayload = {
+      __bpNav: 'modal',
+      modal,
+      ...(shareRecordId ? { shareRecordId } : {}),
+    };
+    if (currNav === 'modal') {
+      window.history.replaceState(statePayload, '');
+    } else {
+      window.history.pushState(statePayload, '');
+    }
+    setAddModalOpen(modal === 'add');
+    setAdminModalOpen(modal === 'admin');
+    setSyncModalOpen(modal === 'sync');
+    setShareSheetRecordId(modal === 'share' ? shareRecordId || null : null);
+    setShareLinkCopied(false);
+  };
+
+  const closeModal = (modal: 'add' | 'admin' | 'sync' | 'share') => {
     if (modal === 'add') setAddModalOpen(false);
     else if (modal === 'admin') setAdminModalOpen(false);
     else if (modal === 'sync') setSyncModalOpen(false);
+    else if (modal === 'share') setShareSheetRecordId(null);
     if (window.history.state?.__bpNav === 'modal' && window.history.state?.modal === modal) {
       window.history.back();
+    }
+  };
+
+  const cancelCardLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCardPointerDown = (e: React.PointerEvent, record: BiodataRecord) => {
+    longPressTriggeredRef.current = false;
+    if (!isAdmin) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, select, input, textarea')) return;
+
+    cancelCardLongPress();
+    longPressStartRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressStartRef.current = null;
+      longPressTriggeredRef.current = true;
+      try {
+        navigator.vibrate?.(15);
+      } catch {
+        // ignore vibrate failures
+      }
+      openModal('share', record.id);
+    }, 500);
+  };
+
+  const handleCardPointerMove = (e: React.PointerEvent) => {
+    const start = longPressStartRef.current;
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+      cancelCardLongPress();
     }
   };
 
@@ -351,31 +469,51 @@ export function App() {
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    if (window.history.state?.__bpNav !== 'home') {
-      window.history.replaceState({ __bpNav: 'sentinel' }, '');
-      window.history.pushState({ __bpNav: 'home' }, '');
-    }
+    const cleanUrl = getCleanBaseUrl();
+    window.history.replaceState({ __bpNav: 'root-guard' }, '', cleanUrl);
+    window.history.pushState({ __bpNav: 'home', guarded: false }, '', cleanUrl);
 
-    let gestureActivated = false;
-    const ensureGestureGuard = () => {
-      if (gestureActivated) return;
-      gestureActivated = true;
-      if (window.history.state?.__bpNav === 'home' && !window.history.state?.activated) {
-        window.history.pushState({ __bpNav: 'home', activated: true }, '');
+    let guardRaf: number | null = null;
+    let guardTimer: number | null = null;
+    let userGestureArmed = false;
+
+    const cancelPendingGuard = () => {
+      if (guardRaf !== null) {
+        window.cancelAnimationFrame(guardRaf);
+        guardRaf = null;
+      }
+      if (guardTimer !== null) {
+        window.clearTimeout(guardTimer);
+        guardTimer = null;
+      }
+    };
+
+    // Upgrade the root guard on the first real user gesture (capture phase click/keydown)
+    // so Chromium's history manipulation intervention never skips root-guard on Back.
+    const armGestureGuard = () => {
+      if (window.history.state?.__bpNav === 'home' && !window.history.state?.guarded) {
+        userGestureArmed = true;
+        window.history.replaceState({ __bpNav: 'root-guard' }, '', cleanUrl);
+        window.history.pushState({ __bpNav: 'home', guarded: true }, '', cleanUrl);
+        window.removeEventListener('click', armGestureGuard, true);
+        window.removeEventListener('keydown', armGestureGuard, true);
       }
     };
 
     const handlePopState = (event: PopStateEvent) => {
+      cancelPendingGuard();
       const nav = event.state?.__bpNav;
       if (nav === 'lightbox') return;
 
       if (nav === 'drawer') {
+        setActiveSection('grooms');
         if (event.state?.recordId) {
           setSelectedId(event.state.recordId);
         }
         setAddModalOpen(false);
         setAdminModalOpen(false);
         setSyncModalOpen(false);
+        setShareSheetRecordId(null);
         return;
       }
 
@@ -384,35 +522,82 @@ export function App() {
         setAddModalOpen(event.state?.modal === 'add');
         setAdminModalOpen(event.state?.modal === 'admin');
         setSyncModalOpen(event.state?.modal === 'sync');
+        setShareSheetRecordId(
+          event.state?.modal === 'share' ? event.state?.shareRecordId || null : null
+        );
         return;
       }
 
-      if (nav === 'home') {
+      if (nav === 'our-biodatas') {
+        setActiveSection('our-biodatas');
         setSelectedId(null);
         setAddModalOpen(false);
         setAdminModalOpen(false);
         setSyncModalOpen(false);
+        setShareSheetRecordId(null);
         return;
       }
 
-      // Homepage back-button guard: stay on homepage when Back is pressed at root
+      if (nav === 'home') {
+        setActiveSection('grooms');
+        setSelectedId(null);
+        setAddModalOpen(false);
+        setAdminModalOpen(false);
+        setSyncModalOpen(false);
+        setShareSheetRecordId(null);
+        return;
+      }
+
+      // Root back-button guard: stay cleanly on Profiles tab without mutating history
+      // synchronously inside popstate (which causes mobile Chrome/Safari to hang/freeze).
+      setActiveSection('grooms');
       setSelectedId(null);
       setAddModalOpen(false);
       setAdminModalOpen(false);
       setSyncModalOpen(false);
-      window.history.pushState({ __bpNav: 'home', activated: gestureActivated }, '');
+      setShareSheetRecordId(null);
+
+      guardRaf = window.requestAnimationFrame(() => {
+        guardRaf = null;
+        guardTimer = window.setTimeout(() => {
+          guardTimer = null;
+          const curr = window.history.state?.__bpNav;
+          if (curr === 'root-guard') {
+            window.history.go(1);
+          } else if (!curr) {
+            window.history.pushState({ __bpNav: 'home', guarded: userGestureArmed }, '', cleanUrl);
+          }
+        }, 0);
+      });
     };
 
     window.addEventListener('popstate', handlePopState);
-    window.addEventListener('pointerdown', ensureGestureGuard, { passive: true, once: true });
-    window.addEventListener('keydown', ensureGestureGuard, { passive: true, once: true });
+    window.addEventListener('click', armGestureGuard, { capture: true, passive: true });
+    window.addEventListener('keydown', armGestureGuard, { capture: true, passive: true });
 
     return () => {
+      cancelPendingGuard();
       window.removeEventListener('popstate', handlePopState);
-      window.removeEventListener('pointerdown', ensureGestureGuard);
-      window.removeEventListener('keydown', ensureGestureGuard);
+      window.removeEventListener('click', armGestureGuard, true);
+      window.removeEventListener('keydown', armGestureGuard, true);
     };
   }, [isAuthenticated]);
+
+  // Open shared profile directly on Biodata tab once authenticated and records have loaded
+  useEffect(() => {
+    if (!isAuthenticated || loading || error) return;
+    const targetId = pendingSharedProfileIdRef.current;
+    if (!targetId) return;
+    pendingSharedProfileIdRef.current = null;
+
+    const match = records.find((r) => r.id === targetId);
+    if (match) {
+      setActiveSection('grooms');
+      openDrawer(match.id, 'biodata');
+    } else {
+      showToast('Shared profile not found');
+    }
+  }, [isAuthenticated, loading, error, records, openDrawer]);
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -498,6 +683,58 @@ export function App() {
     [records, selectedId]
   );
 
+  const shareSheetRecord = useMemo(
+    () =>
+      isAdmin && shareSheetRecordId
+        ? records.find((r) => r.id === shareSheetRecordId) || null
+        : null,
+    [isAdmin, records, shareSheetRecordId]
+  );
+
+  const hasModalOverlay = Boolean(
+    selectedRecord || addModalOpen || adminModalOpen || syncModalOpen || shareSheetRecord
+  );
+
+  useEffect(() => {
+    document.body.style.overflow = hasModalOverlay ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [hasModalOverlay]);
+
+  const handleCopyShareProfileLink = (record: BiodataRecord) => {
+    const shareUrl = buildProfileShareUrl(record.id);
+    navigator.clipboard?.writeText(shareUrl).catch(() => {});
+    setShareLinkCopied(true);
+    showToast(`Profile link copied for ${record.name}`);
+    setTimeout(() => setShareLinkCopied(false), 1800);
+  };
+
+  const handleNativeShareProfileLink = async (record: BiodataRecord) => {
+    const shareUrl = buildProfileShareUrl(record.id);
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `${record.name} — Biodata`,
+          text: `View ${record.name}'s biodata on Biodata Portal`,
+          url: shareUrl,
+        });
+        closeModal('share');
+        return;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    handleCopyShareProfileLink(record);
+  };
+
+  const handleWhatsAppShareProfileLink = (record: BiodataRecord) => {
+    const shareUrl = buildProfileShareUrl(record.id);
+    const msg = `View ${record.name}'s biodata:\n${shareUrl}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+    closeModal('share');
+  };
+
   if (role === 'checking') {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
@@ -507,7 +744,12 @@ export function App() {
   }
 
   if (role === 'none') {
-    return <AccessGate onAuthenticated={handleRoleChange} />;
+    return (
+      <AccessGate
+        onAuthenticated={handleRoleChange}
+        hasSharedProfile={Boolean(pendingSharedProfileIdRef.current)}
+      />
+    );
   }
 
   return (
@@ -591,7 +833,7 @@ export function App() {
         <div className="max-w-6xl mx-auto px-3.5 sm:px-5 pb-2.5">
           <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100/90 border border-slate-200/70">
             <button
-              onClick={() => setActiveSection('grooms')}
+              onClick={() => switchSection('grooms')}
               className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-bold transition-all cursor-pointer ${
                 activeSection === 'grooms'
                   ? 'bg-white text-indigo-700 shadow-xs'
@@ -602,7 +844,7 @@ export function App() {
               Profiles ({summary.total})
             </button>
             <button
-              onClick={() => setActiveSection('our-biodatas')}
+              onClick={() => switchSection('our-biodatas')}
               className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-bold transition-all cursor-pointer ${
                 activeSection === 'our-biodatas'
                   ? 'bg-white text-indigo-700 shadow-xs'
@@ -832,8 +1074,24 @@ export function App() {
                             return (
                               <tr
                                 key={r.id}
-                                onClick={() => openDrawer(r.id, 'biodata')}
+                                onPointerDown={(e) => handleCardPointerDown(e, r)}
+                                onPointerMove={handleCardPointerMove}
+                                onPointerUp={cancelCardLongPress}
+                                onPointerLeave={cancelCardLongPress}
+                                onPointerCancel={cancelCardLongPress}
+                                onContextMenu={(e) => {
+                                  if (isAdmin) e.preventDefault();
+                                }}
+                                onClick={() => {
+                                  if (longPressTriggeredRef.current) {
+                                    longPressTriggeredRef.current = false;
+                                    return;
+                                  }
+                                  openDrawer(r.id, 'biodata');
+                                }}
                                 className={`hover:bg-indigo-50/30 transition-colors cursor-pointer ${
+                                  isAdmin ? 'select-none' : ''
+                                } ${
                                   isNotRequired ? 'opacity-65 bg-slate-50/50' : ''
                                 }`}
                               >
@@ -983,8 +1241,25 @@ export function App() {
                     return (
                       <div
                         key={r.id}
-                        onClick={() => openDrawer(r.id, 'biodata')}
+                        onPointerDown={(e) => handleCardPointerDown(e, r)}
+                        onPointerMove={handleCardPointerMove}
+                        onPointerUp={cancelCardLongPress}
+                        onPointerLeave={cancelCardLongPress}
+                        onPointerCancel={cancelCardLongPress}
+                        onContextMenu={(e) => {
+                          if (isAdmin) e.preventDefault();
+                        }}
+                        style={isAdmin ? { WebkitTouchCallout: 'none' } : undefined}
+                        onClick={() => {
+                          if (longPressTriggeredRef.current) {
+                            longPressTriggeredRef.current = false;
+                            return;
+                          }
+                          openDrawer(r.id, 'biodata');
+                        }}
                         className={`relative overflow-hidden bg-white rounded-2xl border pl-4 pr-4 py-3.5 shadow-2xs hover:shadow-md hover:border-indigo-300 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between h-full ${
+                          isAdmin ? 'select-none' : ''
+                        } ${
                           isNotRequired
                             ? 'border-rose-200/80 opacity-65 hover:opacity-90'
                             : 'border-slate-200'
@@ -1151,6 +1426,100 @@ export function App() {
           }}
           onToast={showToast}
         />
+      )}
+
+      {isAdmin && shareSheetRecord && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/55 backdrop-blur-[1px] p-3 sm:p-4"
+          onClick={() => closeModal('share')}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+          >
+            <div className="px-4 py-3.5 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {shareSheetRecord.photos?.[0] ? (
+                  <img
+                    src={`/api/photos/${encodeURIComponent(shareSheetRecord.photos[0].id)}`}
+                    alt=""
+                    draggable={false}
+                    className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0 pointer-events-none select-none"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                    <Share2 className="w-4 h-4" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 truncate">
+                    {shareSheetRecord.name}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">Share direct profile link</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => closeModal('share')}
+                aria-label="Close"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Share this link with any Admin or Family member. If they aren&apos;t logged in yet,
+                they will be prompted to log in and then redirected straight to this biodata.
+              </p>
+
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 font-mono truncate">
+                <Link2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">{buildProfileShareUrl(shareSheetRecord.id)}</span>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleNativeShareProfileLink(shareSheetRecord)}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 cursor-pointer shadow-xs"
+                >
+                  <Share2 className="w-4 h-4" />
+                  Share Profile
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleWhatsAppShareProfileLink(shareSheetRecord)}
+                    className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#25D366] text-white text-xs font-semibold hover:bg-[#1fb858] cursor-pointer shadow-2xs"
+                  >
+                    <WhatsAppIcon className="w-4 h-4" />
+                    WhatsApp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyShareProfileLink(shareSheetRecord)}
+                    className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                  >
+                    {shareLinkCopied ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-600" />
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 text-slate-600" />
+                        Copy Link
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Toast */}

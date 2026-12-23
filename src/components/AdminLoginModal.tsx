@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Lock, ShieldCheck, Loader2, LogOut, Eye } from 'lucide-react';
+import { X, Lock, ShieldCheck, Loader2, LogOut, Eye, EyeOff } from 'lucide-react';
 import { api } from '../api';
 import type { UserRole } from '../types';
 
@@ -17,10 +17,17 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   onRoleChanged,
 }) => {
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
+
+  const handleClose = () => {
+    setShowPassword(false);
+    setError(null);
+    onClose();
+  };
 
   const handleAdminUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,6 +41,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
         return;
       }
       setPassword('');
+      setShowPassword(false);
       onRoleChanged('admin');
       onClose();
     } catch (err) {
@@ -80,7 +88,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             </h2>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -115,14 +123,25 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               <p className="text-sm text-slate-600">
                 Enter the master password to unlock adding, editing, photo uploads, and profile finder.
               </p>
-              <input
-                type="password"
-                autoFocus
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Master admin password"
-                className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-base text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  autoFocus
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Master admin password"
+                  className="w-full pl-3.5 pr-11 py-3 rounded-xl border border-slate-300 text-base text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
               {error && (
                 <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
                   {error}

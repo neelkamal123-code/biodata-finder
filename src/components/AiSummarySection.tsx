@@ -9,6 +9,8 @@ import {
   Trash2,
   RefreshCw,
   ExternalLink,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { api } from '../api';
 import type { AiCandidateSummary, BiodataRecord } from '../types';
@@ -51,6 +53,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
   const hasSummary = Boolean(unifiedText);
   const visibleToFamily = Boolean(record.aiSummaryVisibleToFamily);
   const photoCount = record.photos?.length || 0;
+  const [expanded, setExpanded] = useState<boolean>(hasSummary);
 
   useEffect(() => {
     setEditing(false);
@@ -58,20 +61,43 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
     setDraftText(getUnifiedSummaryText(record.aiSummary));
   }, [record.id, record.aiSummary]);
 
+  useEffect(() => {
+    setExpanded(Boolean(getUnifiedSummaryText(record.aiSummary)));
+  }, [record.id]);
+
   // Family viewers ONLY see this section when Admin has generated it AND turned ON "Show to Family"
   if (!isAdmin) {
     if (!visibleToFamily || !hasSummary) return null;
     return (
       <section className="rounded-2xl border border-indigo-200/90 bg-gradient-to-b from-indigo-50/50 to-white overflow-hidden shadow-2xs">
-        <div className="px-4 py-3 border-b border-indigo-100 bg-indigo-50/70 flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
-          <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900">
-            Profile Overview
-          </h3>
-        </div>
-        <div className="p-4">
-          <RichSummaryContent text={unifiedText} />
-        </div>
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className={`w-full px-4 py-3 bg-indigo-50/70 hover:bg-indigo-100/60 transition-colors flex items-center justify-between gap-2 text-left cursor-pointer ${
+            expanded ? 'border-b border-indigo-100' : ''
+          }`}
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900">
+              Profile Overview
+            </h3>
+          </span>
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 shrink-0">
+            <span>{expanded ? 'Collapse' : 'Expand'}</span>
+            {expanded ? (
+              <ChevronUp className="w-4 h-4 text-indigo-600" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-indigo-600" />
+            )}
+          </span>
+        </button>
+        {expanded && (
+          <div className="p-4">
+            <RichSummaryContent text={unifiedText} />
+          </div>
+        )}
       </section>
     );
   }
@@ -83,6 +109,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
     try {
       const res = await api.generateAiSummary(record.id);
       setEditing(false);
+      setExpanded(true);
       onUpdated(
         res.record,
         res.imagesAnalyzed > 0
@@ -92,6 +119,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not generate AI summary';
       setError(msg);
+      setExpanded(true);
       onToast(msg);
     } finally {
       setGenerating(false);
@@ -157,11 +185,22 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
     }
   };
 
+  const isBodyVisible = expanded || editing || Boolean(error);
+
   return (
     <section className="rounded-2xl border border-indigo-200 bg-white overflow-hidden shadow-2xs">
       {/* Header Bar */}
-      <div className="px-4 py-3 border-b border-indigo-100 bg-indigo-50/70 flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
+      <div
+        className={`px-4 py-3 bg-indigo-50/70 flex items-center justify-between gap-2 flex-wrap ${
+          isBodyVisible ? 'border-b border-indigo-100' : ''
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={isBodyVisible}
+          className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+        >
           <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
           <span className="text-xs font-bold uppercase tracking-wider text-indigo-900">
             AI Summary
@@ -185,7 +224,14 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
               )}
             </span>
           )}
-        </div>
+          <span className="p-0.5 rounded-md text-indigo-600 group-hover:bg-indigo-100/80 transition-colors">
+            {isBodyVisible ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </span>
+        </button>
 
         {/* Admin Actions */}
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -215,6 +261,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
                 type="button"
                 onClick={() => {
                   setDraftText(unifiedText);
+                  setExpanded(true);
                   setEditing(true);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
@@ -251,74 +298,76 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
       </div>
 
       {/* Body */}
-      <div className="p-4 space-y-3">
-        {error && (
-          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
-            {error}
-          </div>
-        )}
-
-        {!hasSummary ? (
-          <div className="text-xs text-slate-600 leading-relaxed">
-            Click <strong>Generate AI Summary</strong> to prepare one chronological overview
-            (About him → Family Background) with full forms, dates, and clickable links for
-            mentioned locations, universities, companies, and posts. You can edit it before
-            turning on <strong>Show to Family</strong>.
-          </div>
-        ) : editing ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex-wrap">
-              <span className="text-xs font-bold text-amber-900">Editing AI Summary</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleClearSummary}
-                  disabled={saving}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Delete
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditing(false)}
-                  disabled={saving}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-white cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveEdit}
-                  disabled={saving}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 cursor-pointer disabled:opacity-60"
-                >
-                  {saving ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Save className="w-3.5 h-3.5" />
-                  )}
-                  Save
-                </button>
-              </div>
+      {isBodyVisible && (
+        <div className="p-4 space-y-3">
+          {error && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+              {error}
             </div>
+          )}
 
-            <textarea
-              rows={12}
-              value={draftText}
-              onChange={(e) => setDraftText(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:border-indigo-500"
-            />
-            <p className="text-[11px] text-slate-500">
-              Formatting supported: <code className="bg-slate-100 px-1 rounded">**bold**</code>,
-              bullet lines starting with <code className="bg-slate-100 px-1 rounded">• </code>, and
-              clickable links{' '}
-              <code className="bg-slate-100 px-1 rounded">[Label](https://...)</code>.
-            </p>
-          </div>
-        ) : (
-          <RichSummaryContent text={unifiedText} />
-        )}
-      </div>
+          {!hasSummary ? (
+            <div className="text-xs text-slate-600 leading-relaxed">
+              Click <strong>Generate AI Summary</strong> to prepare one chronological overview
+              (About him → Family Background) with full forms, dates, and clickable links for
+              mentioned locations, universities, companies, and posts. You can edit it before
+              turning on <strong>Show to Family</strong>.
+            </div>
+          ) : editing ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex-wrap">
+                <span className="text-xs font-bold text-amber-900">Editing AI Summary</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleClearSummary}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditing(false)}
+                    disabled={saving}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-white cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveEdit}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 cursor-pointer disabled:opacity-60"
+                  >
+                    {saving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    Save
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                rows={12}
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:border-indigo-500"
+              />
+              <p className="text-[11px] text-slate-500">
+                Formatting supported: <code className="bg-slate-100 px-1 rounded">**bold**</code>,
+                bullet lines starting with <code className="bg-slate-100 px-1 rounded">• </code>, and
+                clickable links{' '}
+                <code className="bg-slate-100 px-1 rounded">[Label](https://...)</code>.
+              </p>
+            </div>
+          ) : (
+            <RichSummaryContent text={unifiedText} />
+          )}
+        </div>
+      )}
     </section>
   );
 };

@@ -1,14 +1,19 @@
 import React, { useState } from 'react';
-import { Lock, ArrowRight, Loader2, ShieldCheck } from 'lucide-react';
+import { Lock, ArrowRight, Loader2, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import { api } from '../api';
 import type { UserRole } from '../types';
 
 interface AccessGateProps {
   onAuthenticated: (role: UserRole) => void;
+  hasSharedProfile?: boolean;
 }
 
-export const AccessGate: React.FC<AccessGateProps> = ({ onAuthenticated }) => {
+export const AccessGate: React.FC<AccessGateProps> = ({
+  onAuthenticated,
+  hasSharedProfile = false,
+}) => {
   const [code, setCode] = useState('');
+  const [showCode, setShowCode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,7 +41,9 @@ export const AccessGate: React.FC<AccessGateProps> = ({ onAuthenticated }) => {
           </div>
           <h1 className="text-xl font-bold text-slate-900">Family Biodata Portal</h1>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Please enter the family access code to view profiles.
+            {hasSharedProfile
+              ? 'Please enter the access code to view this shared profile.'
+              : 'Please enter the family access code to view profiles.'}
           </p>
         </div>
 
@@ -46,17 +53,26 @@ export const AccessGate: React.FC<AccessGateProps> = ({ onAuthenticated }) => {
               Family Access Code
             </label>
             <div className="relative">
-              <Lock className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+              <Lock className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="access-code"
-                type="password"
+                type={showCode ? 'text' : 'password'}
                 autoFocus
                 autoComplete="current-password"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 placeholder="Enter access code"
-                className="w-full pl-12 pr-4 py-3.5 rounded-2xl border-2 border-slate-200 bg-slate-50/70 text-lg font-semibold tracking-wider text-center text-slate-900 placeholder:text-slate-400 placeholder:font-normal placeholder:tracking-normal focus:bg-white focus:outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/15"
+                className="w-full pl-12 pr-12 py-3.5 rounded-2xl border-2 border-slate-200 bg-slate-50/70 text-lg font-semibold tracking-wider text-center text-slate-900 placeholder:text-slate-400 placeholder:font-normal placeholder:tracking-normal focus:bg-white focus:outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/15"
               />
+              <button
+                type="button"
+                onClick={() => setShowCode((prev) => !prev)}
+                aria-label={showCode ? 'Hide access code' : 'Show access code'}
+                title={showCode ? 'Hide access code' : 'Show access code'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer"
+              >
+                {showCode ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
             </div>
           </div>
 
