@@ -442,10 +442,10 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
 
             <button
               onClick={onClose}
-              className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer shrink-0"
+              className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 hover:text-rose-700 hover:bg-rose-100 hover:border-rose-300 transition-colors cursor-pointer shrink-0"
               aria-label="Close"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" strokeWidth={2.25} />
             </button>
           </div>
 
