@@ -1,5 +1,7 @@
 import type {
   BiodataRecord,
+  CandidateDocument,
+  ExternalSummaryReport,
   FamilyBiodata,
   GroomPhoto,
   ParsedBiodataDraft,
@@ -109,6 +111,27 @@ export const api = {
       method: 'POST',
     }),
 
+  parseExternalSummary: (
+    id: string,
+    payload: {
+      rawText: string;
+      useAi?: boolean;
+      attachments?: { dataUrl: string; name?: string }[];
+      save?: boolean;
+    }
+  ) =>
+    request<{
+      report: ExternalSummaryReport;
+      record?: BiodataRecord;
+      summary?: SummaryStats;
+      aiUsed: boolean;
+      aiAvailable?: boolean;
+      model?: string;
+    }>(`/api/biodatas/${id}/external-summary/parse`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   getSmartQueries: (id: string) =>
     request<SmartQueriesResponse>(`/api/biodatas/${id}/queries`),
 
@@ -131,6 +154,29 @@ export const api = {
     request<{ record: BiodataRecord }>(`/api/biodatas/${id}/photos/${encodeURIComponent(photoId)}`, {
       method: 'DELETE',
     }),
+
+  uploadDocument: (id: string, payload: { dataUrl: string; name: string; label?: string }) =>
+    request<{ record: BiodataRecord; doc: CandidateDocument }>(`/api/biodatas/${id}/docs`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  renameDocument: (id: string, docId: string, label: string) =>
+    request<{ record: BiodataRecord }>(
+      `/api/biodatas/${id}/docs/${encodeURIComponent(docId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ label }),
+      }
+    ),
+
+  deleteDocument: (id: string, docId: string) =>
+    request<{ record: BiodataRecord }>(
+      `/api/biodatas/${id}/docs/${encodeURIComponent(docId)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
 
   listFamilyBiodatas: () =>
     request<{ profiles: FamilyBiodata[] }>('/api/family-biodatas'),

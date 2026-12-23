@@ -16,6 +16,8 @@ import {
   generateCandidateSummaryWithGemini,
   isGeminiConfigured,
   parseBiodatasWithGemini,
+  parseExternalSummaryFallback,
+  parseExternalSummaryWithGemini,
 } from './aiParser.js';
 import { searchProfilesForBiodata } from './searchService.js';
 import {
@@ -44,6 +46,25 @@ const __dirname = path.dirname(__filename);
 
 const PHOTOS_DIR = path.resolve(__dirname, '../data/photos');
 if (!fs.existsSync(PHOTOS_DIR)) fs.mkdirSync(PHOTOS_DIR, { recursive: true });
+
+const DOCS_DIR = path.resolve(__dirname, '../data/docs');
+if (!fs.existsSync(DOCS_DIR)) fs.mkdirSync(DOCS_DIR, { recursive: true });
+
+const INLINE_SAFE_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'text/plain',
+]);
+
+function sanitizeDownloadFilename(name) {
+  return String(name || 'document')
+    .replace(/["\\\r\n/]/g, '_')
+    .trim()
+    .slice(0, 120) || 'document';
+}
 
 const COOKIE_NAME = 'bt_session';
 const SESSION_MAX_AGE = 60 * 60 * 24 * 30;
@@ -175,6 +196,9 @@ app.get('/api/biodatas', requireViewer, (req, res) => {
           ...r,
           aiSummary: r.aiSummaryVisibleToFamily ? r.aiSummary || null : null,
           aiSummaryVisibleToFamily: Boolean(r.aiSummaryVisibleToFamily),
+          externalSummary: r.externalSummaryVisibleToFamily ? r.externalSummary || null : null,
+          externalSummaryVisibleToFamily: Boolean(r.externalSummaryVisibleToFamily),
+          externalDocs: r.externalSummaryVisibleToFamily ? r.externalDocs || [] : [],
           discoveredCandidates: { linkedin: [], facebook: [], instagram: [], google: [] },
         }));
   res.json({ records: out, summary: getSummary(records), statuses: VALID_STATUSES, role: req.userRole });
@@ -200,6 +224,46 @@ app.get('/api/photos/:photoId', requireViewer, (req, res) => {
   res.setHeader('Content-Type', contentType);
   res.setHeader('Cache-Control', 'private, max-age=86400');
   fs.createReadStream(imgPath).pipe(res);
+});
+
+app.get('/api/docs/:docId', requireViewer, (req, res) => {
+  const docId = req.params.docId;
+  const safeId = path.basename(docId);
+  const metaPath = path.join(DOCS_DIR, `${safeId}.meta.json`);
+  const binPath = path.join(DOCS_DIR, `${safeId}.bin`);
+  if (!fs.existsSync(binPath)) return res.status(404).send('Document not found');
+
+  let meta = { contentType: 'application/octet-stream', name: 'document', groomId: '' };
+  if (fs.existsSync(metaPath)) {
+    try {
+      meta = { ...meta, ...JSON.parse(fs.readFileSync(metaPath, 'utf-8')) };
+    } catch {
+      // default
+    }
+  }
+
+  if (req.userRole !== 'admin') {
+    const owner = readAll().find((r) =>
+      (r.externalDocs || []).some((d) => d.id === docId)
+    );
+    if (!owner || !owner.externalSummaryVisibleToFamily) {
+      return res.status(403).send('Document is not shared with family viewers');
+    }
+  }
+
+  const contentType = meta.contentType || 'application/octet-stream';
+  const safeName = sanitizeDownloadFilename(meta.name);
+  const forceDownload = req.query.download === '1';
+  const disposition =
+    !forceDownload && INLINE_SAFE_MIME_TYPES.has(contentType.toLowerCase())
+      ? 'inline'
+      : 'attachment';
+
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  fs.createReadStream(binPath).pipe(res);
 });
 
 // Admin-only routes
@@ -276,6 +340,13 @@ app.delete('/api/biodatas/:id', requireAdmin, (req, res) => {
       const safeId = path.basename(ph.id || '');
       try { fs.unlinkSync(path.join(PHOTOS_DIR, `${safeId}.bin`)); } catch {}
       try { fs.unlinkSync(path.join(PHOTOS_DIR, `${safeId}.meta.json`)); } catch {}
+    }
+  }
+  if (existing?.externalDocs) {
+    for (const doc of existing.externalDocs) {
+      const safeId = path.basename(doc.id || '');
+      try { fs.unlinkSync(path.join(DOCS_DIR, `${safeId}.bin`)); } catch {}
+      try { fs.unlinkSync(path.join(DOCS_DIR, `${safeId}.meta.json`)); } catch {}
     }
   }
   const deleted = deleteRecord(req.params.id);
@@ -362,6 +433,72 @@ app.post('/api/biodatas/:id/ai-summary', requireAdmin, async (req, res) => {
   }
 });
 
+app.post('/api/biodatas/:id/external-summary/parse', requireAdmin, async (req, res) => {
+  const record = getById(req.params.id);
+  if (!record) return res.status(404).json({ error: 'Biodata not found' });
+
+  const { rawText = '', useAi = true, attachments = [], save = false } = req.body || {};
+  const hasText = typeof rawText === 'string' && rawText.trim().length > 0;
+  const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
+  if (!hasText && !hasAttachments) {
+    return res.status(400).json({ error: 'Paste external summary text or attach a file/image.' });
+  }
+
+  const aiAvailable = isGeminiConfigured();
+
+  try {
+    let report;
+    let aiUsed = false;
+    let model = 'markdown-parser';
+
+    if (useAi || hasAttachments) {
+      if (!aiAvailable) {
+        return res.status(400).json({
+          error:
+            'GEMINI_API_KEY is not configured yet. Add GEMINI_API_KEY in .env (or Netlify Environment Variables), or use Quick Markdown Format.',
+          aiAvailable: false,
+        });
+      }
+      const aiRes = await parseExternalSummaryWithGemini(hasText ? rawText : '', record, {
+        attachments: hasAttachments ? attachments : [],
+      });
+      report = aiRes.report;
+      aiUsed = true;
+      model = aiRes.model;
+    } else {
+      report = parseExternalSummaryFallback(rawText, record.name);
+    }
+
+    if (save) {
+      const visible =
+        typeof record.externalSummaryVisibleToFamily === 'boolean'
+          ? record.externalSummaryVisibleToFamily
+          : true;
+      const updated = updateRecord(record.id, {
+        externalSummary: report,
+        externalSummaryVisibleToFamily: visible,
+      });
+      const all = readAll();
+      triggerAutoSyncIfEnabled();
+      return res.json({
+        report,
+        record: updated,
+        summary: getSummary(all),
+        aiUsed,
+        aiAvailable,
+        model,
+      });
+    }
+
+    return res.json({ report, aiUsed, aiAvailable, model });
+  } catch (err) {
+    return res.status(502).json({
+      error: err?.message || 'Could not parse external summary.',
+      aiAvailable,
+    });
+  }
+});
+
 app.get('/api/biodatas/:id/queries', requireAdmin, (req, res) => {
   const record = getById(req.params.id);
   if (!record) return res.status(404).json({ error: 'Biodata not found' });
@@ -419,6 +556,74 @@ app.delete('/api/biodatas/:id/photos/:photoId', requireAdmin, (req, res) => {
   try { fs.unlinkSync(path.join(PHOTOS_DIR, `${safeId}.meta.json`)); } catch {}
   const updated = updateRecord(record.id, {
     photos: (record.photos || []).filter((p) => p.id !== req.params.photoId),
+  });
+  res.json({ record: updated });
+});
+
+app.post('/api/biodatas/:id/docs', requireAdmin, (req, res) => {
+  const record = getById(req.params.id);
+  if (!record) return res.status(404).json({ error: 'Biodata not found' });
+  const dataUrl = String(req.body?.dataUrl || '');
+  const rawName = String(req.body?.name || 'document').trim();
+  const label = String(req.body?.label || '').trim() || rawName.replace(/\.[^.]+$/, '');
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return res.status(400).json({ error: 'Invalid file format.' });
+
+  const contentType = match[1].toLowerCase();
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.byteLength > 4.5 * 1024 * 1024) {
+    return res.status(400).json({ error: 'Document is too large (max 4.5 MB per file).' });
+  }
+
+  const docId = `doc_${record.id}_${crypto.randomUUID()}`;
+  const uploadedAt = new Date().toISOString();
+  fs.writeFileSync(path.join(DOCS_DIR, `${docId}.bin`), buffer);
+  fs.writeFileSync(
+    path.join(DOCS_DIR, `${docId}.meta.json`),
+    JSON.stringify({ contentType, name: rawName, label, groomId: record.id, size: buffer.byteLength, uploadedAt })
+  );
+
+  const docMeta = {
+    id: docId,
+    name: rawName,
+    label,
+    mimeType: contentType,
+    size: buffer.byteLength,
+    uploadedAt,
+  };
+  const hadAnythingBefore =
+    Boolean(record.externalSummary) || (record.externalDocs || []).length > 0;
+  const visible = hadAnythingBefore
+    ? Boolean(record.externalSummaryVisibleToFamily)
+    : true;
+  const updated = updateRecord(record.id, {
+    externalDocs: [...(record.externalDocs || []), docMeta],
+    externalSummaryVisibleToFamily: visible,
+  });
+  res.status(201).json({ record: updated, doc: docMeta });
+});
+
+app.patch('/api/biodatas/:id/docs/:docId', requireAdmin, (req, res) => {
+  const record = getById(req.params.id);
+  if (!record) return res.status(404).json({ error: 'Biodata not found' });
+  const label = String(req.body?.label || '').trim();
+  if (!label) return res.status(400).json({ error: 'Document label cannot be empty.' });
+  const updated = updateRecord(record.id, {
+    externalDocs: (record.externalDocs || []).map((d) =>
+      d.id === req.params.docId ? { ...d, label } : d
+    ),
+  });
+  res.json({ record: updated });
+});
+
+app.delete('/api/biodatas/:id/docs/:docId', requireAdmin, (req, res) => {
+  const record = getById(req.params.id);
+  if (!record) return res.status(404).json({ error: 'Biodata not found' });
+  const safeId = path.basename(req.params.docId);
+  try { fs.unlinkSync(path.join(DOCS_DIR, `${safeId}.bin`)); } catch {}
+  try { fs.unlinkSync(path.join(DOCS_DIR, `${safeId}.meta.json`)); } catch {}
+  const updated = updateRecord(record.id, {
+    externalDocs: (record.externalDocs || []).filter((d) => d.id !== req.params.docId),
   });
   res.json({ record: updated });
 });

@@ -630,6 +630,29 @@ export function App() {
             ),
           ].join(' ')
         : '';
+      const externalSummaryText = r.externalSummary
+        ? [
+            r.externalSummary.title || '',
+            r.externalSummary.subjectName || '',
+            r.externalSummary.subtitle || '',
+            r.externalSummary.overview || '',
+            ...(r.externalSummary.badges || []).map((b) => b.label),
+            ...(r.externalSummary.proofLinks || []).map((l) => `${l.label} ${l.note || ''}`),
+            ...(r.externalSummary.sections || []).map((s) =>
+              [
+                s.title,
+                s.summary || '',
+                ...(s.keyValues || []).map((kv) => `${kv.label} ${kv.value}`),
+                ...(s.bullets || []),
+                ...(s.checklist || []).map((c) => `${c.text} ${c.detail || ''}`),
+                ...(s.table ? [s.table.caption || '', ...s.table.headers, ...s.table.rows.flat()] : []),
+              ].join(' ')
+            ),
+          ].join(' ')
+        : '';
+      const externalDocsText = (r.externalDocs || [])
+        .map((d) => `${d.label || ''} ${d.name || ''}`)
+        .join(' ');
       const historyText = (r.statusHistory || []).map((h) => h.note || '').join(' ');
       const haystack = [
         r.name,
@@ -657,6 +680,8 @@ export function App() {
         r.status,
         historyText,
         aiSummaryText,
+        externalSummaryText,
+        externalDocsText,
       ]
         .join(' ')
         .toLowerCase();

@@ -82,6 +82,96 @@ export interface AiCandidateSummary {
   model?: string;
 }
 
+export type ExternalBadgeTone = 'green' | 'amber' | 'blue' | 'rose' | 'indigo' | 'slate';
+
+export interface ExternalSummaryBadge {
+  label: string;
+  tone: ExternalBadgeTone;
+}
+
+export type ProofLinkType =
+  | 'pdf'
+  | 'official'
+  | 'result'
+  | 'news'
+  | 'profile'
+  | 'map'
+  | 'document'
+  | 'link';
+
+export interface ExternalProofLink {
+  label: string;
+  url: string;
+  type: ProofLinkType;
+  note?: string;
+}
+
+export interface ExternalKeyValueItem {
+  label: string;
+  value: string;
+  badge?: string;
+  tone?: ExternalBadgeTone;
+}
+
+export interface ExternalChecklistItem {
+  text: string;
+  status: 'verified' | 'pending' | 'warning' | 'info';
+  detail?: string;
+}
+
+export interface ExternalTableData {
+  caption?: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export type ExternalSectionKind =
+  | 'record'
+  | 'salary'
+  | 'location'
+  | 'checklist'
+  | 'career'
+  | 'education'
+  | 'background'
+  | 'general';
+
+export interface ExternalSummarySection {
+  id: string;
+  title: string;
+  kind?: ExternalSectionKind;
+  badge?: ExternalSummaryBadge | null;
+  summary?: string;
+  keyValues?: ExternalKeyValueItem[];
+  bullets?: string[];
+  table?: ExternalTableData | null;
+  checklist?: ExternalChecklistItem[];
+  proofLinks?: ExternalProofLink[];
+  defaultOpen?: boolean;
+}
+
+export interface ExternalSummaryReport {
+  title: string;
+  subjectName?: string;
+  subtitle?: string;
+  overview?: string;
+  badges: ExternalSummaryBadge[];
+  sections: ExternalSummarySection[];
+  proofLinks: ExternalProofLink[];
+  rawMarkdown?: string;
+  parsedWithAi?: boolean;
+  model?: string;
+  updatedAt: string;
+}
+
+export interface CandidateDocument {
+  id: string;
+  name: string;
+  label: string;
+  mimeType: string;
+  size: number;
+  uploadedAt: string;
+}
+
 export interface BiodataRecord {
   id: string;
   name: string;
@@ -108,6 +198,9 @@ export interface BiodataRecord {
   notes: string;
   aiSummary?: AiCandidateSummary | null;
   aiSummaryVisibleToFamily?: boolean;
+  externalSummary?: ExternalSummaryReport | null;
+  externalSummaryVisibleToFamily?: boolean;
+  externalDocs?: CandidateDocument[];
   profiles: ProfileLinks;
   photos: GroomPhoto[];
   discoveredCandidates: Record<PlatformKey, SearchCandidate[]>;

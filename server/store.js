@@ -92,6 +92,12 @@ export function buildRecord(input, timestamp = new Date().toISOString()) {
     notes: input.notes || '',
     aiSummary: input.aiSummary || null,
     aiSummaryVisibleToFamily: Boolean(input.aiSummaryVisibleToFamily),
+    externalSummary: input.externalSummary || null,
+    externalSummaryVisibleToFamily:
+      typeof input.externalSummaryVisibleToFamily === 'boolean'
+        ? input.externalSummaryVisibleToFamily
+        : Boolean(input.externalSummary || (Array.isArray(input.externalDocs) && input.externalDocs.length > 0)),
+    externalDocs: Array.isArray(input.externalDocs) ? input.externalDocs : [],
     profiles: {
       linkedin: input.profiles?.linkedin || '',
       facebook: input.profiles?.facebook || '',
@@ -129,6 +135,12 @@ export function readAll() {
           photos: Array.isArray(r.photos) ? r.photos : [],
           aiSummary: r.aiSummary || null,
           aiSummaryVisibleToFamily: Boolean(r.aiSummaryVisibleToFamily),
+          externalSummary: r.externalSummary || null,
+          externalSummaryVisibleToFamily:
+            typeof r.externalSummaryVisibleToFamily === 'boolean'
+              ? r.externalSummaryVisibleToFamily
+              : Boolean(r.externalSummary || (Array.isArray(r.externalDocs) && r.externalDocs.length > 0)),
+          externalDocs: Array.isArray(r.externalDocs) ? r.externalDocs : [],
         }))
       : [];
   } catch {

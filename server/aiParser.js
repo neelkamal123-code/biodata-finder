@@ -440,3 +440,682 @@ export async function generateCandidateSummaryWithGemini(record, mediaItems = []
     model,
   };
 }
+
+/* ============================================================================
+ * EXTERNAL SUMMARY / VERIFICATION REPORT PARSER (AI + DETERMINISTIC MARKDOWN)
+ * ========================================================================== */
+
+const EXTERNAL_SUMMARY_SYSTEM_INSTRUCTION = `You are an expert research organizer and matrimonial verification report structurer.
+Your job is to take ANY external summary pasted by an admin — such as a government job verification report (SSC/UPSC/IMD/PSU/Defence results, pay matrix / 7th CPC salary breakdown, posting/transfer rules, DOB/ID verification checklist), a private company / LinkedIn background check, education/college verification, or general Markdown/plain-text research notes (plus any attached screenshots or PDFs) — and transform it into a clean, scannable Structured Report Card JSON.
+
+STRICT RULES:
+1. 100% FACTUAL — NEVER invent numbers, roll numbers, salaries, dates, claims, or URLs. Preserve EVERY meaningful fact, number, caveat, and URL present in the source input.
+2. HERO SUMMARY CARD:
+   - "title": Crisp report title (e.g., "Govt Job Verification Report", "Career & Background Summary", "External Research Summary").
+   - "subjectName": Candidate name or subject if mentioned (else use the provided candidate name).
+   - "subtitle": Concise role / post / organization / context line (e.g., "Scientific Assistant • IMD (Ministry of Earth Sciences)" or "Senior Software Engineer • Bengaluru").
+   - "overview": 1–3 crisp sentences summarizing the overall finding / takeaway. Supports inline Markdown (**bold**).
+   - "badges": 2 to 6 short, high-signal status pills for quick scanning! Choose tones accurately:
+     * "green" -> Verified / confirmed / positive findings (e.g., "Official Result Found", "Degree Verified", "Permanent Post")
+     * "amber" -> Pending / needs confirmation / partial match (e.g., "DOB/ID Match Pending", "Posting City Unconfirmed")
+     * "blue" -> Key factual specs / pay level / rank / tier (e.g., "Pay Level 6", "Group B Non-Gazetted", "7th CPC")
+     * "rose" -> Red flags / discrepancies / cautions (e.g., "Name Mismatch", "Contractual Role")
+     * "indigo" -> Organization / category / highlight tags
+     * "slate" -> Neutral metadata
+3. CLAIM-BY-CLAIM SECTIONS ("sections"):
+   - Group content logically into clean, mobile-friendly cards/accordions (e.g., "Official Record & Selection", "Salary & Pay Breakdown", "Posting, Location & Transfer Rules", "Verification Checklist", "Career & Company Background", "Key Notes & Open Questions").
+   - Choose the best "kind" for each section: "record", "salary", "location", "checklist", "career", "education", "background", or "general".
+   - Set "defaultOpen": true ONLY for the first 1–2 most important sections; set false for secondary/detailed sections if there are 3+ sections so mobile stays scannable.
+   - Use the right structured component inside each section (do NOT dump everything into one raw paragraph):
+     * "keyValues": Best for structured facts like Post, Department, Roll No., Category, Rank, Pay Level, Grade Pay, Service Type, Probation, Transfer Liability, Head Office, etc.
+     * "table": ALWAYS use "table" for salary breakdowns, pay scale comparisons, allowance breakdowns (Basic Pay, DA, HRA, TA, Gross, NPS/Deductions, Net In-Hand), career timelines, or any tabular comparison! Keep cell values concise.
+     * "checklist": ALWAYS use "checklist" for verification items, pending checks, documents to ask for, or audit claims with statuses ("verified", "pending", "warning", "info").
+     * "bullets": Clean concise bullet points for rules, allowances, career growth, pros/cons, or explanations (supports **bold**).
+     * "summary": Optional short intro or narrative context paragraph (supports **bold**).
+     * "proofLinks": Attach section-relevant URLs directly to that section as clickable proof buttons.
+4. CLICKABLE PROOF LINKS ("proofLinks"):
+   - Extract EVERY real http/https URL from the pasted text (both Markdown links [Label](url) and raw URLs) into clean clickable proof buttons with clear human-readable labels (e.g., "View Official IMD Result PDF", "SSC Final Merit List", "7th CPC Pay Matrix").
+   - Classify each link's "type" accurately: "pdf" (PDF files / result PDFs), "result" (merit lists / exam results), "official" (.gov.in / .nic.in / official portals), "profile" (LinkedIn / social / faculty profile), "map" (Google Maps / location), "news" (articles / press), "document" (gazette / rules / circular), or "link" (other).
+   - Put the most important / primary links in top-level "proofLinks" AND place section-specific links in that section's "proofLinks". NEVER fabricate or guess URLs!
+   - Do NOT repeat raw ugly URLs inside "summary", "bullets", or "keyValues" once extracted into "proofLinks".
+5. Keep text crisp, structured, and easy to scan on a phone screen.`;
+
+const BADGE_TONE_ENUM = ['green', 'amber', 'blue', 'rose', 'indigo', 'slate'];
+const PROOF_LINK_TYPE_ENUM = ['pdf', 'official', 'result', 'news', 'profile', 'map', 'document', 'link'];
+const SECTION_KIND_ENUM = ['record', 'salary', 'location', 'checklist', 'career', 'education', 'background', 'general'];
+const CHECKLIST_STATUS_ENUM = ['verified', 'pending', 'warning', 'info'];
+
+const PROOF_LINK_ITEM_SCHEMA = {
+  type: 'object',
+  properties: {
+    label: { type: 'string', description: 'Clear human-friendly button label, e.g. View Official IMD Result PDF' },
+    url: { type: 'string', description: 'Exact verbatim http:// or https:// URL from the source input' },
+    type: { type: 'string', enum: PROOF_LINK_TYPE_ENUM },
+    note: { type: 'string', description: 'Optional brief context note, or empty string' },
+  },
+  required: ['label', 'url', 'type', 'note'],
+};
+
+const EXTERNAL_SUMMARY_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string', description: 'Short report heading, e.g. Govt Job Verification Report' },
+    subjectName: { type: 'string', description: 'Candidate or subject name' },
+    subtitle: { type: 'string', description: 'Post, role, organization, or context subtitle' },
+    overview: { type: 'string', description: '1-3 crisp sentences summarizing the key findings' },
+    badges: {
+      type: 'array',
+      description: 'Quick status badge pills for the top hero summary card',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          tone: { type: 'string', enum: BADGE_TONE_ENUM },
+        },
+        required: ['label', 'tone'],
+      },
+    },
+    proofLinks: {
+      type: 'array',
+      description: 'Top-level important proof/reference links extracted verbatim from input',
+      items: PROOF_LINK_ITEM_SCHEMA,
+    },
+    sections: {
+      type: 'array',
+      description: 'Claim-by-claim audit cards / accordion sections',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Short URL-safe slug id e.g. official-record' },
+          title: { type: 'string', description: 'Section card title' },
+          kind: { type: 'string', enum: SECTION_KIND_ENUM },
+          badgeLabel: { type: 'string', description: 'Optional short section status pill text, or empty string' },
+          badgeTone: { type: 'string', enum: BADGE_TONE_ENUM },
+          summary: { type: 'string', description: 'Optional concise narrative paragraph in Markdown, or empty string' },
+          keyValues: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                value: { type: 'string' },
+                badge: { type: 'string' },
+                tone: { type: 'string', enum: BADGE_TONE_ENUM },
+              },
+              required: ['label', 'value', 'badge', 'tone'],
+            },
+          },
+          bullets: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          tableCaption: { type: 'string', description: 'Optional table title/caption or empty string' },
+          tableHeaders: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Column headers if section contains tabular data, otherwise empty array',
+          },
+          tableRows: {
+            type: 'array',
+            items: {
+              type: 'array',
+              items: { type: 'string' },
+            },
+            description: 'Table rows matching tableHeaders length, otherwise empty array',
+          },
+          checklist: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string' },
+                status: { type: 'string', enum: CHECKLIST_STATUS_ENUM },
+                detail: { type: 'string' },
+              },
+              required: ['text', 'status', 'detail'],
+            },
+          },
+          proofLinks: {
+            type: 'array',
+            items: PROOF_LINK_ITEM_SCHEMA,
+          },
+          defaultOpen: { type: 'boolean' },
+        },
+        required: [
+          'id',
+          'title',
+          'kind',
+          'badgeLabel',
+          'badgeTone',
+          'summary',
+          'keyValues',
+          'bullets',
+          'tableCaption',
+          'tableHeaders',
+          'tableRows',
+          'checklist',
+          'proofLinks',
+          'defaultOpen',
+        ],
+      },
+    },
+  },
+  required: ['title', 'subjectName', 'subtitle', 'overview', 'badges', 'proofLinks', 'sections'],
+};
+
+function sanitizeHttpUrl(rawUrl) {
+  const s = String(rawUrl || '').trim().replace(/[),.;]+$/, '');
+  if (!s) return '';
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // ignore invalid URLs
+  }
+  return '';
+}
+
+function inferProofLinkType(url, label = '') {
+  const hay = `${url} ${label}`.toLowerCase();
+  if (/\.pdf(?:$|[?#])|\bpdf\b/.test(hay)) return 'pdf';
+  if (/result|merit|selection|shortlist|rank|scorecard/.test(hay)) return 'result';
+  if (/maps\.google|goo\.gl\/maps|google\.com\/maps/.test(hay)) return 'map';
+  if (/linkedin\.com|facebook\.com|instagram\.com|github\.com|scholar\.google|orcid/.test(hay)) return 'profile';
+  if (/\.gov\.in|\.nic\.in|\.gov\/|official|ministry|commission|ssc\.|upsc\.|imd\./.test(hay)) return 'official';
+  if (/gazette|rule|circular|notification|handbook|pay\s*matrix|cpc/.test(hay)) return 'document';
+  if (/news|times|hindu|express|article|press|pib\.gov/.test(hay)) return 'news';
+  return 'link';
+}
+
+function normalizeProofLinks(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const url = sanitizeHttpUrl(item?.url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    let label = cleanStr(item?.label);
+    if (!label) {
+      try {
+        const u = new URL(url);
+        label = u.hostname.replace(/^www\./, '');
+      } catch {
+        label = 'View Link';
+      }
+    }
+    const type = PROOF_LINK_TYPE_ENUM.includes(item?.type)
+      ? item.type
+      : inferProofLinkType(url, label);
+    const note = cleanStr(item?.note);
+    out.push({ label, url, type, ...(note ? { note } : {}) });
+  }
+  return out;
+}
+
+function slugifyId(str, idx) {
+  const base = String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return base || `section-${idx + 1}`;
+}
+
+function normalizeExternalSummaryReport(raw, rawMarkdown, candidateName = '', meta = {}) {
+  const title = cleanStr(raw?.title) || 'External Summary & Verification';
+  const subjectName = cleanStr(raw?.subjectName) || cleanStr(candidateName) || '';
+  const subtitle = cleanStr(raw?.subtitle);
+  const overview = cleanStr(raw?.overview);
+
+  const badges = Array.isArray(raw?.badges)
+    ? raw.badges
+        .map((b) => ({
+          label: cleanStr(b?.label),
+          tone: BADGE_TONE_ENUM.includes(b?.tone) ? b.tone : 'slate',
+        }))
+        .filter((b) => b.label)
+        .slice(0, 8)
+    : [];
+
+  const sections = Array.isArray(raw?.sections)
+    ? raw.sections
+        .map((sec, idx) => {
+          const secTitle = cleanStr(sec?.title) || `Section ${idx + 1}`;
+          const kind = SECTION_KIND_ENUM.includes(sec?.kind) ? sec.kind : 'general';
+          const badgeLabel = cleanStr(sec?.badgeLabel || sec?.badge?.label);
+          const badgeTone = BADGE_TONE_ENUM.includes(sec?.badgeTone || sec?.badge?.tone)
+            ? sec?.badgeTone || sec?.badge?.tone
+            : 'slate';
+          const summary = cleanStr(sec?.summary);
+
+          const keyValues = Array.isArray(sec?.keyValues)
+            ? sec.keyValues
+                .map((kv) => {
+                  const label = cleanStr(kv?.label);
+                  const value = cleanStr(kv?.value);
+                  const badge = cleanStr(kv?.badge);
+                  const tone = BADGE_TONE_ENUM.includes(kv?.tone) ? kv.tone : 'slate';
+                  if (!label || !value) return null;
+                  return {
+                    label,
+                    value,
+                    ...(badge ? { badge, tone } : {}),
+                  };
+                })
+                .filter(Boolean)
+            : [];
+
+          const bullets = Array.isArray(sec?.bullets)
+            ? sec.bullets.map((b) => cleanStr(b)).filter(Boolean)
+            : [];
+
+          const rawHeaders = Array.isArray(sec?.table?.headers)
+            ? sec.table.headers
+            : Array.isArray(sec?.tableHeaders)
+            ? sec.tableHeaders
+            : [];
+          const headers = rawHeaders.map((h) => String(h ?? '').trim()).filter(Boolean);
+          const rawRows = Array.isArray(sec?.table?.rows)
+            ? sec.table.rows
+            : Array.isArray(sec?.tableRows)
+            ? sec.tableRows
+            : [];
+          let table = null;
+          if (headers.length > 0 && rawRows.length > 0) {
+            const rows = rawRows
+              .filter((r) => Array.isArray(r))
+              .map((r) => {
+                const cells = headers.map((_, ci) => String(r[ci] ?? '').trim());
+                return cells;
+              })
+              .filter((r) => r.some(Boolean));
+            if (rows.length > 0) {
+              const caption = cleanStr(sec?.table?.caption || sec?.tableCaption);
+              table = {
+                ...(caption ? { caption } : {}),
+                headers,
+                rows,
+              };
+            }
+          }
+
+          const checklist = Array.isArray(sec?.checklist)
+            ? sec.checklist
+                .map((c) => {
+                  const text = cleanStr(c?.text);
+                  if (!text) return null;
+                  const status = CHECKLIST_STATUS_ENUM.includes(c?.status) ? c.status : 'info';
+                  const detail = cleanStr(c?.detail);
+                  return {
+                    text,
+                    status,
+                    ...(detail ? { detail } : {}),
+                  };
+                })
+                .filter(Boolean)
+            : [];
+
+          const secLinks = normalizeProofLinks(sec?.proofLinks);
+
+          const hasContent =
+            Boolean(summary) ||
+            keyValues.length > 0 ||
+            bullets.length > 0 ||
+            Boolean(table) ||
+            checklist.length > 0 ||
+            secLinks.length > 0;
+          if (!hasContent) return null;
+
+          return {
+            id: slugifyId(sec?.id || secTitle, idx),
+            title: secTitle,
+            kind,
+            ...(badgeLabel ? { badge: { label: badgeLabel, tone: badgeTone } } : {}),
+            ...(summary ? { summary } : {}),
+            ...(keyValues.length > 0 ? { keyValues } : {}),
+            ...(bullets.length > 0 ? { bullets } : {}),
+            ...(table ? { table } : {}),
+            ...(checklist.length > 0 ? { checklist } : {}),
+            ...(secLinks.length > 0 ? { proofLinks: secLinks } : {}),
+            defaultOpen: typeof sec?.defaultOpen === 'boolean' ? sec.defaultOpen : idx < 2,
+          };
+        })
+        .filter(Boolean)
+    : [];
+
+  const proofLinks = normalizeProofLinks(raw?.proofLinks);
+
+  return {
+    title,
+    ...(subjectName ? { subjectName } : {}),
+    ...(subtitle ? { subtitle } : {}),
+    ...(overview ? { overview } : {}),
+    badges,
+    sections,
+    proofLinks,
+    rawMarkdown: String(rawMarkdown || '').trim(),
+    parsedWithAi: Boolean(meta.parsedWithAi),
+    ...(meta.model ? { model: meta.model } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function inferSectionKindFromTitle(title) {
+  const t = String(title || '').toLowerCase();
+  if (/check|pending|ask|todo|audit|action|question/.test(t)) return 'checklist';
+  if (/salary|pay|ctc|package|compensation|allowance|hra|gross|net|in-hand/.test(t)) return 'salary';
+  if (/record|official|result|merit|selection|order|verification|proof/.test(t)) return 'record';
+  if (/location|posting|transfer|rule|cadre|office|city/.test(t)) return 'location';
+  if (/career|job|work|company|experience|role|promotion/.test(t)) return 'career';
+  if (/edu|college|degree|university|school|exam|qualification/.test(t)) return 'education';
+  if (/family|background|property|social|online|profile/.test(t)) return 'background';
+  return 'general';
+}
+
+function extractLinksFromText(text) {
+  const found = [];
+  const seen = new Set();
+  // Markdown links [Label](https://...)
+  const mdRe = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  let m;
+  while ((m = mdRe.exec(text)) !== null) {
+    const url = sanitizeHttpUrl(m[2]);
+    if (url && !seen.has(url)) {
+      seen.add(url);
+      found.push({ label: m[1].trim(), url, type: inferProofLinkType(url, m[1]) });
+    }
+  }
+  // Bare URLs
+  const stripped = text.replace(mdRe, '');
+  const urlRe = /https?:\/\/[^\s<>)\]]+/g;
+  while ((m = urlRe.exec(stripped)) !== null) {
+    const url = sanitizeHttpUrl(m[0]);
+    if (url && !seen.has(url)) {
+      seen.add(url);
+      let label = 'Reference Link';
+      try {
+        const u = new URL(url);
+        const pathTail = u.pathname.split('/').filter(Boolean).pop() || '';
+        label = pathTail && pathTail.length <= 42
+          ? `${u.hostname.replace(/^www\./, '')} / ${decodeURIComponent(pathTail)}`
+          : u.hostname.replace(/^www\./, '');
+      } catch {}
+      found.push({ label, url, type: inferProofLinkType(url, label) });
+    }
+  }
+  return found;
+}
+
+function parseMarkdownTableBlock(lines) {
+  if (lines.length < 2) return null;
+  const splitRow = (line) =>
+    line
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((c) => c.trim());
+
+  const headers = splitRow(lines[0]);
+  const sepCells = splitRow(lines[1]);
+  const isSep = sepCells.length > 0 && sepCells.every((c) => /^:?-{2,}:?$/.test(c));
+  const dataLines = isSep ? lines.slice(2) : lines.slice(1);
+  if (headers.length < 2 || dataLines.length === 0) return null;
+
+  const rows = dataLines
+    .map(splitRow)
+    .map((cells) => headers.map((_, i) => cells[i] || ''))
+    .filter((r) => r.some(Boolean));
+
+  if (rows.length === 0) return null;
+  return { headers, rows };
+}
+
+export function parseExternalSummaryFallback(rawText = '', candidateName = '') {
+  const normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
+  const lines = normalized.split('\n');
+
+  let title = 'External Summary & Verification';
+  let subtitle = '';
+  let overviewLines = [];
+  const rawSections = [];
+  let current = null;
+
+  const pushCurrent = () => {
+    if (current) {
+      rawSections.push(current);
+      current = null;
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    const h1 = trimmed.match(/^#\s+(.+)$/);
+    if (h1 && rawSections.length === 0 && !current) {
+      title = h1[1].replace(/\*\*/g, '').trim();
+      continue;
+    }
+
+    const hSub = trimmed.match(/^#{2,4}\s+(.+)$/);
+    if (hSub) {
+      pushCurrent();
+      current = { title: hSub[1].replace(/\*\*/g, '').trim(), lines: [] };
+      continue;
+    }
+
+    if (!current) {
+      if (trimmed) overviewLines.push(line);
+    } else {
+      current.lines.push(line);
+    }
+  }
+  pushCurrent();
+
+  // If no markdown headings were present, create a single clean section
+  if (rawSections.length === 0 && overviewLines.length > 0) {
+    rawSections.push({ title: 'Summary Notes', lines: overviewLines });
+    overviewLines = [];
+  }
+
+  const allProofLinks = extractLinksFromText(normalized);
+
+  const sections = rawSections.map((sec, idx) => {
+    const summaryParts = [];
+    const keyValues = [];
+    const bullets = [];
+    const checklist = [];
+    let table = null;
+    const secText = sec.lines.join('\n');
+    const secLinks = extractLinksFromText(secText);
+
+    let i = 0;
+    while (i < sec.lines.length) {
+      const l = sec.lines[i].trim();
+      if (!l) {
+        i++;
+        continue;
+      }
+
+      // Detect Markdown table block
+      if (l.includes('|') && i + 1 < sec.lines.length && sec.lines[i + 1].trim().includes('|')) {
+        const tblLines = [];
+        while (i < sec.lines.length && sec.lines[i].trim().includes('|')) {
+          tblLines.push(sec.lines[i]);
+          i++;
+        }
+        const parsedTbl = parseMarkdownTableBlock(tblLines);
+        if (parsedTbl && !table) {
+          table = parsedTbl;
+          continue;
+        }
+      }
+
+      // Checklist item: - [x], - [ ], ✅, ⏳, ⚠️
+      const cbMatch = l.match(/^(?:[-*•]\s*)?\[(x|X| )\]\s+(.+)$/);
+      if (cbMatch) {
+        checklist.push({
+          text: cbMatch[2].trim(),
+          status: cbMatch[1].toLowerCase() === 'x' ? 'verified' : 'pending',
+        });
+        i++;
+        continue;
+      }
+      const emojiCheck = l.match(/^(?:[-*•]\s*)?(✅|✔|☑️|⏳|🟡|⚠️|❌|ℹ️)\s*(.+)$/);
+      if (emojiCheck) {
+        const icon = emojiCheck[1];
+        const status =
+          icon === '✅' || icon === '✔' || icon === '☑️'
+            ? 'verified'
+            : icon === '⚠️' || icon === '❌'
+            ? 'warning'
+            : icon === '⏳' || icon === '🟡'
+            ? 'pending'
+            : 'info';
+        checklist.push({ text: emojiCheck[2].trim(), status });
+        i++;
+        continue;
+      }
+
+      // Bullet line
+      const bulletMatch = l.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/);
+      if (bulletMatch) {
+        const body = bulletMatch[1].trim();
+        const kvMatch =
+          body.match(/^\*\*([^*:]{2,42})\*\*\s*[:–—-]\s*(.+)$/) ||
+          body.match(/^\*\*([^*:]{2,42})\s*[:–—-]\*\*\s*(.+)$/);
+        if (kvMatch && !/^https?:\/\//.test(kvMatch[2].trim())) {
+          keyValues.push({ label: kvMatch[1].trim(), value: kvMatch[2].trim() });
+        } else {
+          bullets.push(body);
+        }
+        i++;
+        continue;
+      }
+
+      // Plain key-value line like "**Post:** Scientific Assistant" or "**Post**: Scientific Assistant"
+      const plainKv =
+        l.match(/^\*\*([^*:]{2,42})\*\*\s*[:–—-]\s*(.+)$/) ||
+        l.match(/^\*\*([^*:]{2,42})\s*[:–—-]\*\*\s*(.+)$/);
+      if (plainKv && !/^https?:\/\//.test(plainKv[2].trim())) {
+        keyValues.push({ label: plainKv[1].trim(), value: plainKv[2].trim() });
+        i++;
+        continue;
+      }
+
+      summaryParts.push(l);
+      i++;
+    }
+
+    return {
+      id: slugifyId(sec.title, idx),
+      title: sec.title,
+      kind: inferSectionKindFromTitle(sec.title),
+      summary: summaryParts.join('\n'),
+      keyValues,
+      bullets,
+      table,
+      checklist,
+      proofLinks: secLinks,
+      defaultOpen: idx < 2,
+    };
+  });
+
+  const overview = overviewLines.join('\n').trim();
+  const badges = [];
+  if (allProofLinks.length > 0) {
+    badges.push({
+      label: `${allProofLinks.length} Proof Link${allProofLinks.length === 1 ? '' : 's'}`,
+      tone: 'blue',
+    });
+  }
+  const verifiedCount = sections.reduce(
+    (acc, s) => acc + (s.checklist || []).filter((c) => c.status === 'verified').length,
+    0
+  );
+  const pendingCount = sections.reduce(
+    (acc, s) => acc + (s.checklist || []).filter((c) => c.status === 'pending').length,
+    0
+  );
+  if (verifiedCount > 0) badges.push({ label: `${verifiedCount} Verified`, tone: 'green' });
+  if (pendingCount > 0) badges.push({ label: `${pendingCount} Pending`, tone: 'amber' });
+
+  return normalizeExternalSummaryReport(
+    {
+      title,
+      subjectName: candidateName,
+      subtitle,
+      overview,
+      badges,
+      proofLinks: allProofLinks.slice(0, 6),
+      sections,
+    },
+    normalized,
+    candidateName,
+    { parsedWithAi: false, model: 'markdown-parser' }
+  );
+}
+
+export async function parseExternalSummaryWithGemini(rawText = '', candidate = {}, options = {}) {
+  const apiKey =
+    options.apiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+  if (!apiKey) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in .env or Netlify Environment Variables, or use Quick Markdown Format.'
+    );
+  }
+
+  const trimmedText = String(rawText || '').trim();
+  const attachments = Array.isArray(options.attachments) ? options.attachments : [];
+  const mediaBlocks = attachments
+    .map((item) => toMediaContentBlock(item, 'medium'))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  if (!trimmedText && mediaBlocks.length === 0) {
+    throw new Error('Paste external summary text or attach an image/PDF to parse.');
+  }
+
+  const contextHeader = candidate?.name
+    ? `Candidate Context: Name="${candidate.name}"${candidate.workExperience ? `, Work="${candidate.workExperience}"` : ''}${candidate.education ? `, Education="${candidate.education}"` : ''}.`
+    : '';
+
+  const textPrompt = [
+    contextHeader,
+    'Transform the external summary / verification content below (and any attached documents/screenshots) into the Structured Report Card JSON.',
+    'Keep ALL facts, numbers, pay levels, salary rows, verification checklist items, and verbatim URLs intact.',
+    trimmedText ? `\n=== EXTERNAL SUMMARY INPUT ===\n${trimmedText}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const input =
+    mediaBlocks.length > 0
+      ? [{ type: 'text', text: textPrompt }, ...mediaBlocks]
+      : textPrompt;
+
+  const { data, model } = await runStructuredInteraction({
+    apiKey,
+    model: options.model,
+    systemInstruction: EXTERNAL_SUMMARY_SYSTEM_INSTRUCTION,
+    input,
+    schema: EXTERNAL_SUMMARY_SCHEMA,
+  });
+
+  const report = normalizeExternalSummaryReport(
+    data,
+    trimmedText,
+    candidate?.name || '',
+    { parsedWithAi: true, model }
+  );
+
+  return {
+    report,
+    aiUsed: true,
+    model,
+  };
+}

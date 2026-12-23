@@ -60,6 +60,7 @@ import {
   sharePhotoFiles,
 } from '../utils/biodataExport';
 import { AiSummarySection } from './AiSummarySection';
+import { ExternalSummarySection } from './ExternalSummarySection';
 
 const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
@@ -621,6 +622,13 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
               ) : (
                 <div className="space-y-4">
                   <AiSummarySection
+                    record={record}
+                    isAdmin={isAdmin}
+                    onUpdated={onUpdated}
+                    onToast={onToast}
+                  />
+
+                  <ExternalSummarySection
                     record={record}
                     isAdmin={isAdmin}
                     onUpdated={onUpdated}

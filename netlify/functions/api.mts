@@ -11,6 +11,8 @@ import {
   generateCandidateSummaryWithGemini,
   isGeminiConfigured,
   parseBiodatasWithGemini,
+  parseExternalSummaryFallback,
+  parseExternalSummaryWithGemini,
 } from '../../server/aiParser.js';
 import { searchProfilesForBiodata } from '../../server/searchService.js';
 
@@ -202,6 +204,28 @@ function photoStore() {
   return getStore({ name: 'biodata-photos', consistency: 'strong' });
 }
 
+function docStore() {
+  return getStore({ name: 'biodata-docs', consistency: 'strong' });
+}
+
+const INLINE_SAFE_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'text/plain',
+]);
+
+function sanitizeDownloadFilename(name: string): string {
+  return (
+    String(name || 'document')
+      .replace(/["\\\r\n/]/g, '_')
+      .trim()
+      .slice(0, 120) || 'document'
+  );
+}
+
 async function readGrooms(): Promise<any[]> {
   const raw = await dataStore().get('grooms', { type: 'json' });
   if (!Array.isArray(raw)) return [];
@@ -213,6 +237,12 @@ async function readGrooms(): Promise<any[]> {
     photos: Array.isArray(r.photos) ? r.photos : [],
     aiSummary: r.aiSummary || null,
     aiSummaryVisibleToFamily: Boolean(r.aiSummaryVisibleToFamily),
+    externalSummary: r.externalSummary || null,
+    externalSummaryVisibleToFamily:
+      typeof r.externalSummaryVisibleToFamily === 'boolean'
+        ? r.externalSummaryVisibleToFamily
+        : Boolean(r.externalSummary || (Array.isArray(r.externalDocs) && r.externalDocs.length > 0)),
+    externalDocs: Array.isArray(r.externalDocs) ? r.externalDocs : [],
   }));
 }
 
@@ -287,6 +317,12 @@ function buildRecord(input: any, timestamp = new Date().toISOString()) {
     notes: input.notes || '',
     aiSummary: input.aiSummary || null,
     aiSummaryVisibleToFamily: Boolean(input.aiSummaryVisibleToFamily),
+    externalSummary: input.externalSummary || null,
+    externalSummaryVisibleToFamily:
+      typeof input.externalSummaryVisibleToFamily === 'boolean'
+        ? input.externalSummaryVisibleToFamily
+        : Boolean(input.externalSummary || (Array.isArray(input.externalDocs) && input.externalDocs.length > 0)),
+    externalDocs: Array.isArray(input.externalDocs) ? input.externalDocs : [],
     profiles: {
       linkedin: input.profiles?.linkedin || '',
       facebook: input.profiles?.facebook || '',
@@ -598,6 +634,9 @@ function sanitizeForViewer(records: any[]) {
     ...r,
     aiSummary: r.aiSummaryVisibleToFamily ? r.aiSummary || null : null,
     aiSummaryVisibleToFamily: Boolean(r.aiSummaryVisibleToFamily),
+    externalSummary: r.externalSummaryVisibleToFamily ? r.externalSummary || null : null,
+    externalSummaryVisibleToFamily: Boolean(r.externalSummaryVisibleToFamily),
+    externalDocs: r.externalSummaryVisibleToFamily ? r.externalDocs || [] : [],
     discoveredCandidates: { linkedin: [], facebook: [], instagram: [], google: [] },
   }));
 }
@@ -688,6 +727,40 @@ export default async function handler(req: Request, context: Context): Promise<R
       status: 200,
       headers: {
         'Content-Type': contentType,
+        'Cache-Control': 'private, max-age=86400',
+      },
+    });
+  }
+
+  const docGetMatch = pathname.match(/^\/api\/docs\/([^/]+)$/);
+  if (method === 'GET' && docGetMatch) {
+    const docId = decodeURIComponent(docGetMatch[1]);
+    if (role !== 'admin') {
+      const records = await readGrooms();
+      const owner = records.find((r) =>
+        (r.externalDocs || []).some((d: any) => d.id === docId)
+      );
+      if (!owner || !owner.externalSummaryVisibleToFamily) {
+        return new Response('Document is not shared with family viewers', { status: 403 });
+      }
+    }
+    const entry = await docStore().getWithMetadata(docId, { type: 'arrayBuffer' });
+    if (!entry) return new Response('Document not found', { status: 404 });
+    const meta = (entry.metadata || {}) as any;
+    const contentType = String(meta.contentType || 'application/octet-stream');
+    const safeName = sanitizeDownloadFilename(meta.name || 'document');
+    const forceDownload = url.searchParams.get('download') === '1';
+    const disposition =
+      !forceDownload && INLINE_SAFE_MIME_TYPES.has(contentType.toLowerCase())
+        ? 'inline'
+        : 'attachment';
+
+    return new Response(entry.data, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': `${disposition}; filename="${safeName}"`,
         'Cache-Control': 'private, max-age=86400',
       },
     });
@@ -860,10 +933,15 @@ export default async function handler(req: Request, context: Context): Promise<R
     }
 
     if (!sub && method === 'DELETE') {
-      // Also delete stored photos for this groom
+      // Also delete stored photos and documents for this groom
       for (const ph of current.photos || []) {
         if (ph.id) {
           await photoStore().delete(ph.id).catch(() => {});
+        }
+      }
+      for (const doc of current.externalDocs || []) {
+        if (doc.id) {
+          await docStore().delete(doc.id).catch(() => {});
         }
       }
       const next = records.filter((r) => r.id !== id);
@@ -981,6 +1059,82 @@ export default async function handler(req: Request, context: Context): Promise<R
       }
     }
 
+    if (sub === 'external-summary' && subId === 'parse' && method === 'POST') {
+      const body = (await req.json().catch(() => ({}))) as any;
+      const rawText = typeof body.rawText === 'string' ? body.rawText : '';
+      const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+      const useAi = body.useAi !== false;
+      const save = Boolean(body.save);
+      const hasText = rawText.trim().length > 0;
+      const hasAttachments = attachments.length > 0;
+      if (!hasText && !hasAttachments) {
+        return json({ error: 'Paste external summary text or attach a file/image.' }, 400);
+      }
+
+      const apiKey = envGet('GEMINI_API_KEY') || envGet('GOOGLE_API_KEY');
+      const aiAvailable = isGeminiConfigured(apiKey);
+
+      try {
+        let report: any;
+        let aiUsed = false;
+        let model = 'markdown-parser';
+
+        if (useAi || hasAttachments) {
+          if (!aiAvailable) {
+            return json(
+              {
+                error:
+                  'GEMINI_API_KEY is not set in Netlify Environment Variables yet. Add GEMINI_API_KEY or use Quick Markdown Format.',
+                aiAvailable: false,
+              },
+              400
+            );
+          }
+          const aiRes = await parseExternalSummaryWithGemini(rawText, current, {
+            apiKey,
+            model: envGet('GEMINI_MODEL') || undefined,
+            attachments,
+          });
+          report = aiRes.report;
+          aiUsed = true;
+          model = aiRes.model;
+        } else {
+          report = parseExternalSummaryFallback(rawText, current.name);
+        }
+
+        if (save) {
+          const visible =
+            typeof current.externalSummaryVisibleToFamily === 'boolean'
+              ? current.externalSummaryVisibleToFamily
+              : true;
+          const updated = {
+            ...current,
+            externalSummary: report,
+            externalSummaryVisibleToFamily: visible,
+            updatedAt: new Date().toISOString(),
+          };
+          records[idx] = updated;
+          await writeGrooms(records);
+          scheduleAutoSync(context);
+          return json({
+            report,
+            record: updated,
+            summary: getSummary(records),
+            aiUsed,
+            aiAvailable,
+            model,
+          });
+        }
+
+        return json({ report, aiUsed, aiAvailable, model });
+      } catch (err: any) {
+        return json(
+          { error: err?.message || 'Could not parse external summary.', aiAvailable },
+          502
+        );
+      }
+    }
+
     if (sub === 'queries' && method === 'GET') {
       return json(buildSmartQueries(current));
     }
@@ -1038,6 +1192,84 @@ export default async function handler(req: Request, context: Context): Promise<R
       const updated = {
         ...current,
         photos: (current.photos || []).filter((p: any) => p.id !== subId),
+        updatedAt: new Date().toISOString(),
+      };
+      records[idx] = updated;
+      await writeGrooms(records);
+      return json({ record: updated });
+    }
+
+    if (sub === 'docs' && !subId && method === 'POST') {
+      const body = (await req.json().catch(() => ({}))) as any;
+      const dataUrl = String(body.dataUrl || '');
+      const rawName = String(body.name || 'document').trim();
+      const label = String(body.label || '').trim() || rawName.replace(/\.[^.]+$/, '');
+      const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (!match) {
+        return json({ error: 'Invalid file format.' }, 400);
+      }
+      const contentType = match[1].toLowerCase();
+      const buffer = Buffer.from(match[2], 'base64');
+      if (buffer.byteLength > 4.5 * 1024 * 1024) {
+        return json({ error: 'Document is too large (max 4.5 MB per file).' }, 400);
+      }
+      const docId = `doc_${id}_${crypto.randomUUID()}`;
+      const uploadedAt = new Date().toISOString();
+      await docStore().set(docId, buffer, {
+        metadata: {
+          contentType,
+          name: rawName,
+          label,
+          groomId: id,
+          size: buffer.byteLength,
+          uploadedAt,
+        },
+      });
+      const docMeta = {
+        id: docId,
+        name: rawName,
+        label,
+        mimeType: contentType,
+        size: buffer.byteLength,
+        uploadedAt,
+      };
+      const hadAnythingBefore =
+        Boolean(current.externalSummary) || (current.externalDocs || []).length > 0;
+      const visible = hadAnythingBefore
+        ? Boolean(current.externalSummaryVisibleToFamily)
+        : true;
+      const updated = {
+        ...current,
+        externalDocs: [...(current.externalDocs || []), docMeta],
+        externalSummaryVisibleToFamily: visible,
+        updatedAt: uploadedAt,
+      };
+      records[idx] = updated;
+      await writeGrooms(records);
+      return json({ record: updated, doc: docMeta }, 201);
+    }
+
+    if (sub === 'docs' && subId && method === 'PATCH') {
+      const body = (await req.json().catch(() => ({}))) as any;
+      const label = String(body.label || '').trim();
+      if (!label) return json({ error: 'Document label cannot be empty.' }, 400);
+      const updated = {
+        ...current,
+        externalDocs: (current.externalDocs || []).map((d: any) =>
+          d.id === subId ? { ...d, label } : d
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+      records[idx] = updated;
+      await writeGrooms(records);
+      return json({ record: updated });
+    }
+
+    if (sub === 'docs' && subId && method === 'DELETE') {
+      await docStore().delete(subId).catch(() => {});
+      const updated = {
+        ...current,
+        externalDocs: (current.externalDocs || []).filter((d: any) => d.id !== subId),
         updatedAt: new Date().toISOString(),
       };
       records[idx] = updated;
