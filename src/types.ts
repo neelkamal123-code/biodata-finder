@@ -69,8 +69,23 @@ export interface AiAbbreviationItem {
   context: string;
 }
 
+export type AiTimelineCategory = 'education' | 'work' | 'exam' | 'gap';
+
+export interface AiTimelineEntry {
+  category: AiTimelineCategory;
+  dateRange: string;
+  duration?: string;
+  title: string;
+  organization?: string;
+  location?: string;
+  details?: string;
+  parallelWith?: string;
+}
+
 export interface AiCandidateSummary {
   content?: string;
+  timeline?: AiTimelineEntry[];
+  timelineHighlights?: string[];
   // Legacy multi-section fields kept optional for backwards compatibility with older saved summaries
   overview?: string;
   educationSummary?: string;

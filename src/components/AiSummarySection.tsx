@@ -11,9 +11,22 @@ import {
   ExternalLink,
   ChevronDown,
   ChevronUp,
+  GraduationCap,
+  Briefcase,
+  Award,
+  Layers,
+  Clock,
+  Plus,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import { api } from '../api';
-import type { AiCandidateSummary, BiodataRecord } from '../types';
+import type {
+  AiCandidateSummary,
+  AiTimelineCategory,
+  AiTimelineEntry,
+  BiodataRecord,
+} from '../types';
 
 interface AiSummarySectionProps {
   record: BiodataRecord;
@@ -35,6 +48,37 @@ function getUnifiedSummaryText(s: AiCandidateSummary | null | undefined): string
   return parts.join('\n\n');
 }
 
+function splitSummaryBeforeFamily(text: string): { beforeFamily: string; familySection: string } {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const familyIdx = lines.findIndex((raw) => {
+    const trimmed = raw.trim();
+    return /^(?:#{1,3}\s+|\*\*)Family\s+Background\b/i.test(trimmed);
+  });
+
+  if (familyIdx === -1) {
+    return { beforeFamily: text.trim(), familySection: '' };
+  }
+
+  return {
+    beforeFamily: lines.slice(0, familyIdx).join('\n').trim(),
+    familySection: lines.slice(familyIdx).join('\n').trim(),
+  };
+}
+
+function cloneTimeline(items: AiTimelineEntry[] | undefined): AiTimelineEntry[] {
+  if (!Array.isArray(items)) return [];
+  return items.map((item) => ({
+    category: item.category || 'work',
+    dateRange: item.dateRange || '',
+    duration: item.duration || '',
+    title: item.title || '',
+    organization: item.organization || '',
+    location: item.location || '',
+    details: item.details || '',
+    parallelWith: item.parallelWith || '',
+  }));
+}
+
 export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
   record,
   isAdmin,
@@ -47,10 +91,16 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftText, setDraftText] = useState('');
+  const [draftTimeline, setDraftTimeline] = useState<AiTimelineEntry[]>([]);
+  const [draftHighlightsText, setDraftHighlightsText] = useState('');
 
   const summary = record.aiSummary || null;
   const unifiedText = getUnifiedSummaryText(summary);
-  const hasSummary = Boolean(unifiedText);
+  const timeline = Array.isArray(summary?.timeline) ? summary.timeline : [];
+  const timelineHighlights = Array.isArray(summary?.timelineHighlights)
+    ? summary.timelineHighlights
+    : [];
+  const hasSummary = Boolean(unifiedText || timeline.length > 0);
   const visibleToFamily = Boolean(record.aiSummaryVisibleToFamily);
   const photoCount = record.photos?.length || 0;
   const [expanded, setExpanded] = useState<boolean>(hasSummary);
@@ -59,10 +109,17 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
     setEditing(false);
     setError(null);
     setDraftText(getUnifiedSummaryText(record.aiSummary));
+    setDraftTimeline(cloneTimeline(record.aiSummary?.timeline));
+    setDraftHighlightsText((record.aiSummary?.timelineHighlights || []).join('\n'));
   }, [record.id, record.aiSummary]);
 
   useEffect(() => {
-    setExpanded(Boolean(getUnifiedSummaryText(record.aiSummary)));
+    setExpanded(
+      Boolean(
+        getUnifiedSummaryText(record.aiSummary) ||
+          (record.aiSummary?.timeline && record.aiSummary.timeline.length > 0)
+      )
+    );
   }, [record.id]);
 
   // Family viewers ONLY see this section when Admin has generated it AND turned ON "Show to Family"
@@ -95,7 +152,11 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
         </button>
         {expanded && (
           <div className="p-4">
-            <RichSummaryContent text={unifiedText} />
+            <UnifiedSummaryDisplay
+              text={unifiedText}
+              timeline={timeline}
+              timelineHighlights={timelineHighlights}
+            />
           </div>
         )}
       </section>
@@ -147,7 +208,36 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
   const handleSaveEdit = async () => {
     if (saving) return;
     const trimmed = draftText.trim();
-    if (!trimmed) {
+    const cleanedTimeline: AiTimelineEntry[] = draftTimeline
+      .map((item) => {
+        const dateRange = (item.dateRange || '').trim();
+        const duration = (item.duration || '').trim();
+        const title = (item.title || '').trim();
+        const organization = (item.organization || '').trim();
+        const location = (item.location || '').trim();
+        const details = (item.details || '').trim();
+        const parallelWith = (item.parallelWith || '').trim();
+        if (!title && !organization && !dateRange) return null;
+        return {
+          category: item.category || 'work',
+          dateRange,
+          ...(duration ? { duration } : {}),
+          title: title || organization || (item.category === 'gap' ? 'Gap' : 'Milestone'),
+          ...(organization ? { organization } : {}),
+          ...(location ? { location } : {}),
+          ...(details ? { details } : {}),
+          ...(parallelWith ? { parallelWith } : {}),
+        };
+      })
+      .filter((x): x is AiTimelineEntry => x !== null);
+
+    const cleanedHighlights = draftHighlightsText
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((l) => l.replace(/^(?:•|-|\*)\s+/, '').trim())
+      .filter(Boolean);
+
+    if (!trimmed && cleanedTimeline.length === 0) {
       setError('Summary cannot be empty. Use Delete if you want to remove it.');
       return;
     }
@@ -156,6 +246,8 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
     try {
       const nextSummary: AiCandidateSummary = {
         content: trimmed,
+        ...(cleanedTimeline.length > 0 ? { timeline: cleanedTimeline } : {}),
+        ...(cleanedHighlights.length > 0 ? { timelineHighlights: cleanedHighlights } : {}),
         generatedAt: summary?.generatedAt || new Date().toISOString(),
         model: summary?.model,
       };
@@ -183,6 +275,41 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const updateDraftTimelineItem = (idx: number, patch: Partial<AiTimelineEntry>) => {
+    setDraftTimeline((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
+  };
+
+  const moveDraftTimelineItem = (idx: number, dir: -1 | 1) => {
+    setDraftTimeline((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
+  const removeDraftTimelineItem = (idx: number) => {
+    setDraftTimeline((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const addDraftTimelineItem = () => {
+    setDraftTimeline((prev) => [
+      ...prev,
+      {
+        category: 'work',
+        dateRange: '',
+        duration: '',
+        title: '',
+        organization: '',
+        location: '',
+        details: '',
+        parallelWith: '',
+      },
+    ]);
   };
 
   const isBodyVisible = expanded || editing || Boolean(error);
@@ -261,6 +388,8 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
                 type="button"
                 onClick={() => {
                   setDraftText(unifiedText);
+                  setDraftTimeline(cloneTimeline(summary?.timeline));
+                  setDraftHighlightsText((summary?.timelineHighlights || []).join('\n'));
                   setExpanded(true);
                   setEditing(true);
                 }}
@@ -308,13 +437,13 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
 
           {!hasSummary ? (
             <div className="text-xs text-slate-600 leading-relaxed">
-              Click <strong>Generate AI Summary</strong> to prepare one chronological overview
-              (About him → Family Background) with full forms, dates, and clickable links for
-              mentioned locations, universities, companies, and posts. You can edit it before
-              turning on <strong>Show to Family</strong>.
+              Click <strong>Generate AI Summary</strong> to prepare a clean overview (About him →
+              Education &amp; Career Timeline with exact dates, durations &amp; overlaps → Family
+              Background) with full forms and clickable links. You can edit it before turning on{' '}
+              <strong>Show to Family</strong>.
             </div>
           ) : editing ? (
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex-wrap">
                 <span className="text-xs font-bold text-amber-900">Editing AI Summary</span>
                 <div className="flex items-center gap-2">
@@ -350,25 +479,378 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
                 </div>
               </div>
 
-              <textarea
-                rows={12}
-                value={draftText}
-                onChange={(e) => setDraftText(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:border-indigo-500"
-              />
-              <p className="text-[11px] text-slate-500">
-                Formatting supported: <code className="bg-slate-100 px-1 rounded">**bold**</code>,
-                bullet lines starting with <code className="bg-slate-100 px-1 rounded">• </code>, and
-                clickable links{' '}
-                <code className="bg-slate-100 px-1 rounded">[Label](https://...)</code>.
-              </p>
+              {/* Overview & Family Markdown */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  About &amp; Family Background
+                </label>
+                <textarea
+                  rows={10}
+                  value={draftText}
+                  onChange={(e) => setDraftText(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:border-indigo-500"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Formatting supported:{' '}
+                  <code className="bg-slate-100 px-1 rounded">**bold**</code>, bullet lines
+                  starting with <code className="bg-slate-100 px-1 rounded">• </code>, and
+                  clickable links{' '}
+                  <code className="bg-slate-100 px-1 rounded">[Label](https://...)</code>. The
+                  timeline below automatically appears right before{' '}
+                  <code className="bg-slate-100 px-1 rounded">**Family Background**</code>.
+                </p>
+              </div>
+
+              {/* Structured Timeline Editor */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-200">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-800">
+                    Education &amp; Career Timeline ({draftTimeline.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={addDraftTimelineItem}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-semibold hover:bg-indigo-100 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Item
+                  </button>
+                </div>
+
+                {draftTimeline.length === 0 ? (
+                  <p className="text-xs text-slate-500 italic">
+                    No timeline entries yet. Click &ldquo;Add Item&rdquo; or use Regenerate.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {draftTimeline.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <select
+                              value={item.category}
+                              onChange={(e) =>
+                                updateDraftTimelineItem(idx, {
+                                  category: e.target.value as AiTimelineCategory,
+                                })
+                              }
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="education">Education</option>
+                              <option value="work">Work</option>
+                              <option value="exam">Exam</option>
+                              <option value="gap">Gap</option>
+                            </select>
+                            <input
+                              type="text"
+                              placeholder="Dates (e.g. Aug 2022 – Jul 2023)"
+                              value={item.dateRange}
+                              onChange={(e) =>
+                                updateDraftTimelineItem(idx, { dateRange: e.target.value })
+                              }
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 w-44 focus:outline-none focus:border-indigo-500"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Duration (e.g. 2 yrs)"
+                              value={item.duration || ''}
+                              onChange={(e) =>
+                                updateDraftTimelineItem(idx, { duration: e.target.value })
+                              }
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 w-24 focus:outline-none focus:border-indigo-500"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => moveDraftTimelineItem(idx, -1)}
+                              disabled={idx === 0}
+                              className="p-1 rounded-md text-slate-500 hover:bg-white disabled:opacity-30 cursor-pointer"
+                              title="Move up"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveDraftTimelineItem(idx, 1)}
+                              disabled={idx === draftTimeline.length - 1}
+                              className="p-1 rounded-md text-slate-500 hover:bg-white disabled:opacity-30 cursor-pointer"
+                              title="Move down"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeDraftTimelineItem(idx)}
+                              className="p-1 rounded-md text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="Remove item"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            placeholder="Title / Degree / Role"
+                            value={item.title}
+                            onChange={(e) =>
+                              updateDraftTimelineItem(idx, { title: e.target.value })
+                            }
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Organization / University (links ok)"
+                            value={item.organization || ''}
+                            onChange={(e) =>
+                              updateDraftTimelineItem(idx, { organization: e.target.value })
+                            }
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Location / Mode (e.g. Mumbai · Full-time)"
+                            value={item.location || ''}
+                            onChange={(e) =>
+                              updateDraftTimelineItem(idx, { location: e.target.value })
+                            }
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Parallel with (optional, e.g. CTG & PROGIST jobs)"
+                            value={item.parallelWith || ''}
+                            onChange={(e) =>
+                              updateDraftTimelineItem(idx, { parallelWith: e.target.value })
+                            }
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500"
+                          />
+                        </div>
+                        <input
+                          type="text"
+                          placeholder="Extra details (optional, e.g. Promoted · 8.4 CGPA · Currently enrolled)"
+                          value={item.details || ''}
+                          onChange={(e) =>
+                            updateDraftTimelineItem(idx, { details: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Highlights textarea */}
+                <div className="space-y-1 pt-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    At-a-Glance Highlights (optional, one bullet per line)
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="e.g. **Parallel / Overlapping:** M.A. Psychology (2021–2025) alongside CTG & PROGIST jobs."
+                    value={draftHighlightsText}
+                    onChange={(e) => setDraftHighlightsText(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 leading-relaxed focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
             </div>
           ) : (
-            <RichSummaryContent text={unifiedText} />
+            <UnifiedSummaryDisplay
+              text={unifiedText}
+              timeline={timeline}
+              timelineHighlights={timelineHighlights}
+            />
           )}
         </div>
       )}
     </section>
+  );
+};
+
+/* ============================================================================
+ * UNIFIED SUMMARY DISPLAY: ABOUT -> EDUCATION & CAREER TIMELINE -> FAMILY
+ * ========================================================================== */
+
+const UnifiedSummaryDisplay: React.FC<{
+  text: string;
+  timeline: AiTimelineEntry[];
+  timelineHighlights: string[];
+}> = ({ text, timeline, timelineHighlights }) => {
+  if (timeline.length === 0) {
+    return <RichSummaryContent text={text} />;
+  }
+
+  const { beforeFamily, familySection } = splitSummaryBeforeFamily(text);
+
+  return (
+    <div className="space-y-4 break-words">
+      {beforeFamily && <RichSummaryContent text={beforeFamily} />}
+      <EducationCareerTimeline
+        items={timeline}
+        highlights={timelineHighlights}
+        hasPrecedingSection={Boolean(beforeFamily)}
+      />
+      {familySection && (
+        <div className="pt-3 border-t border-slate-100">
+          <RichSummaryContent text={familySection} />
+        </div>
+      )}
+    </div>
+  );
+};
+
+const CATEGORY_META: Record<
+  Exclude<AiTimelineCategory, 'gap'>,
+  { label: string; badgeClass: string; Icon: React.FC<{ className?: string }> }
+> = {
+  education: {
+    label: 'Education',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200/90',
+    Icon: GraduationCap,
+  },
+  work: {
+    label: 'Work',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/90',
+    Icon: Briefcase,
+  },
+  exam: {
+    label: 'Exam',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200/90',
+    Icon: Award,
+  },
+};
+
+const EducationCareerTimeline: React.FC<{
+  items: AiTimelineEntry[];
+  highlights: string[];
+  hasPrecedingSection: boolean;
+}> = ({ items, highlights, hasPrecedingSection }) => {
+  return (
+    <div className={hasPrecedingSection ? 'pt-3 border-t border-slate-100 space-y-2.5' : 'space-y-2.5'}>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-800">
+          Education &amp; Career Timeline
+        </h4>
+        <span className="text-[11px] font-medium text-slate-500">Oldest → Newest</span>
+      </div>
+
+      <ul className="space-y-2">
+        {items.map((item, idx) => {
+          const dateBadge = [item.dateRange, item.duration].filter(Boolean).join(' · ');
+
+          if (item.category === 'gap') {
+            return (
+              <li
+                key={`tl-gap-${idx}`}
+                className="rounded-xl border border-dashed border-slate-300 bg-slate-50/80 px-3 py-2 flex flex-wrap items-center justify-between gap-1.5"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 italic">
+                  <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>{renderInlineTokens(item.title, `tl-gap-t-${idx}`)}</span>
+                  {item.details && (
+                    <span className="text-slate-500 not-italic">
+                      — {renderInlineTokens(item.details, `tl-gap-d-${idx}`)}
+                    </span>
+                  )}
+                </span>
+                {dateBadge && (
+                  <span className="text-[11px] font-semibold tabular-nums text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                    {dateBadge}
+                  </span>
+                )}
+              </li>
+            );
+          }
+
+          const meta = CATEGORY_META[item.category] || CATEGORY_META.work;
+          const CatIcon = meta.Icon;
+
+          return (
+            <li
+              key={`tl-${idx}`}
+              className="rounded-xl border border-slate-200/85 bg-white px-3 py-2.5 shadow-2xs space-y-1"
+            >
+              {/* Top Row: Category Badge + Exact Dates & Duration */}
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${meta.badgeClass}`}
+                >
+                  <CatIcon className="w-3 h-3 shrink-0" />
+                  <span>{meta.label}</span>
+                </span>
+                {dateBadge && (
+                  <span className="text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80">
+                    {dateBadge}
+                  </span>
+                )}
+              </div>
+
+              {/* Title */}
+              <div className="text-sm font-semibold text-slate-900 leading-snug pt-0.5">
+                {renderInlineTokens(item.title, `tl-title-${idx}`)}
+              </div>
+
+              {/* Organization & Location */}
+              {(item.organization || item.location) && (
+                <div className="text-xs text-slate-600 leading-relaxed flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                  {item.organization && (
+                    <span className="font-medium text-slate-700">
+                      {renderInlineTokens(item.organization, `tl-org-${idx}`)}
+                    </span>
+                  )}
+                  {item.organization && item.location && (
+                    <span className="text-slate-400">·</span>
+                  )}
+                  {item.location && (
+                    <span>{renderInlineTokens(item.location, `tl-loc-${idx}`)}</span>
+                  )}
+                </div>
+              )}
+
+              {/* Extra Details */}
+              {item.details && (
+                <div className="text-xs text-slate-600 leading-relaxed">
+                  {renderInlineTokens(item.details, `tl-det-${idx}`)}
+                </div>
+              )}
+
+              {/* Parallel / Overlap Badge */}
+              {item.parallelWith && (
+                <div className="pt-0.5">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-50 text-amber-900 border border-amber-200/90">
+                    <Layers className="w-3 h-3 text-amber-600 shrink-0" />
+                    <span>
+                      Parallel: {renderInlineTokens(item.parallelWith, `tl-par-${idx}`)}
+                    </span>
+                  </span>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {/* At-a-Glance Highlights (Overlaps & Gaps summary) */}
+      {highlights.length > 0 && (
+        <div className="rounded-xl bg-indigo-50/50 border border-indigo-100 px-3 py-2.5 space-y-1">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-800">
+            At-a-Glance Highlights
+          </div>
+          <ul className="space-y-1 pl-4 list-disc marker:text-indigo-400">
+            {highlights.map((h, i) => (
+              <li key={`tl-hi-${i}`} className="text-xs text-slate-700 leading-relaxed">
+                {renderInlineTokens(h, `tl-hi-t-${i}`)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -465,7 +947,9 @@ const RichSummaryContent: React.FC<{ text: string }> = ({ text }) => {
     const mdHeading = line.match(/^#{1,3}\s+(.+)$/);
     const standaloneBold = line.match(/^\*\*([^*]+)\*\*:?$/);
     if (mdHeading || standaloneBold) {
-      const headingText = (mdHeading ? mdHeading[1] : standaloneBold![1]).replace(/\*\*/g, '').trim();
+      const headingText = (mdHeading ? mdHeading[1] : standaloneBold![1])
+        .replace(/\*\*/g, '')
+        .trim();
       elements.push(
         <h4
           key={`h-${idx}`}

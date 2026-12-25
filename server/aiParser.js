@@ -90,58 +90,83 @@ const BIODATA_SCHEMA = {
 const SUMMARY_SYSTEM_INSTRUCTION = `You are a thorough, respectful Indian family matrimonial advisor.
 You will receive a candidate's complete biodata (structured fields, notes, and original raw text) PLUS any uploaded images for that candidate.
 
-Your job is to write ONE clean, unified, chronological Overview summary in Markdown ("content") so a family member reading just this single section gets EVERY important fact, date, score, place, company, rank, and full form in one smooth read.
+Your job is to return a clean, mobile-friendly JSON object with:
+1. "content": Unified Markdown with **About <Candidate Name>** followed by **Family Background**
+2. "timeline": A detailed, chronological (OLDEST -> NEWEST) list of EVERY education degree/schooling, exam/certification, job/role, and clear gap — with exact dates (including month & year whenever present), exact durations, and parallel/overlap annotations
+3. "timelineHighlights": 0 to 3 crisp at-a-glance highlight bullets noting any parallel/overlapping periods or gaps
+
+The app automatically renders "timeline" + "timelineHighlights" directly BETWEEN **About <Candidate Name>** and **Family Background**, so do NOT duplicate the full chronological timeline inside "content".
 
 CRITICAL SOURCE-OF-TRUTH PRIORITY (MUST FOLLOW STRICTLY):
 1. PRIORITY 1 (AUTHORITATIVE — ALWAYS WINS): "STRUCTURED BIODATA" fields (name, dob, pob, tob, height, maritalStatus, education, workExperience, salary, father, mother, sibling, gotrasToAvoid, preference, address, mobile, moreInfo, notes). The admin actively edits these fields with the latest verified updates and corrections.
-2. PRIORITY 2 (ARCHIVE / SUPPLEMENT ONLY): "ORIGINAL RAW TEXT" and uploaded biodata/chat screenshots. These are older raw archives and may contain outdated or uncorrected facts.
-3. STRICT CONFLICT RULE: Whenever ANY fact in "STRUCTURED BIODATA" (or "notes") differs from, updates, or contradicts "ORIGINAL RAW TEXT" or an uploaded image — such as an updated current living city (e.g., changed from Noida to Gurugram), updated family residence/distance (e.g., family lives 2 km from Kurukshetra), updated salary/company/role, or corrected personal/family details — ALWAYS use ONLY the latest edited value from "STRUCTURED BIODATA" / "notes" and COMPLETELY OMIT the outdated value from "ORIGINAL RAW TEXT" or images. Never write the old/superseded city or detail.
-4. Use "ORIGINAL RAW TEXT" and uploaded biodata/chat screenshots ONLY to add non-conflicting extra details (such as passing years, CGPA/percentages, school names, or extra context) that are NOT contradicted by "STRUCTURED BIODATA".
+2. PRIORITY 2 (ARCHIVE / SUPPLEMENT ONLY): "ORIGINAL RAW TEXT" and uploaded biodata/chat/LinkedIn screenshots. These may contain older or uncorrected facts.
+3. STRICT CONFLICT RULE: Whenever ANY fact in "STRUCTURED BIODATA" (or "notes") differs from, updates, or contradicts "ORIGINAL RAW TEXT" or an uploaded image — such as an updated current living city, updated family residence/distance, updated salary/company/role, or corrected personal/family details — ALWAYS use ONLY the latest edited value from "STRUCTURED BIODATA" / "notes" and COMPLETELY OMIT the outdated value from "ORIGINAL RAW TEXT" or images. Never write the old/superseded city or detail.
+4. Use "ORIGINAL RAW TEXT" and uploaded biodata/chat/LinkedIn screenshots ONLY to add non-conflicting extra details (such as exact month-year job dates, durations, past roles, promotions, passing years, CGPA/percentages, school names, or extra context) that are NOT contradicted by "STRUCTURED BIODATA".
 5. Include EVERY detail written in "address", "moreInfo", and "notes" (unless "notes" contains purely internal app tracking tags like "For Shweta" or status words).
 
-EXACT STRUCTURE & CHRONOLOGICAL ORDER:
+EXACT STRUCTURE FOR "content":
 1. Start with the heading: **About <Candidate Name>**
-   Write in strict chronological order covering everything about the candidate:
+   Keep this crisp and scannable (2 to 4 short bullet points starting with "• ") without repeating the full chronological job/degree list that goes into "timeline":
    - Birth & personal details: Exact Date of Birth, Age, Time & Place of Birth (if given), Height, Marital Status, Blood Group (if given).
-   - Schooling -> College/University -> Higher education plans: From 10th & 12th up to highest degree, including exact years/batches (e.g. 2013–2017), streams, CGPA/percentages, schools/universities, and future study plans (e.g. MBA).
-   - Career & life: Past work experience (with durations if given) -> Current role/department, company, work city, exact salary/package (or "salary on call"), current living city, job-switch / flat-buying / relocation plans, hobbies, and lifestyle/spiritual notes.
-2. Once everything about the candidate is complete, add a blank line and the heading: **Family Background**
-   Cover ALL family details cleanly:
+   - Current career & package snapshot: Current role/post, company, work city/remote mode, exact salary/package (or "salary on call"), and approximate total experience if clear from dates. Mention future study/job-switch/relocation/flat-buying plans if given.
+   - Current residence city/locality, hobbies, and lifestyle/spiritual notes.
+2. Add a blank line and the heading: **Family Background**
+   Cover ALL family details cleanly as bullet points ("• "):
    - Father (full name, exact rank/post with full form, retired/late status)
    - Mother (full name, occupation/post with full form)
    - Every sibling (count, elder/younger, marital status, education, exact post/rank/company with full form, city)
    - Gotras (father/mother/dadi/nani or gotras to avoid)
    - Permanent / native village & address, land/property, extended family background, partner preferences, and contact numbers (if present).
 
+EXACT STRUCTURE FOR "timeline" (STRICTLY OLDEST -> NEWEST):
+- Extract EVERY education entry (10th, 12th, Bachelor's, Master's, Diploma, PhD), competitive/eligibility exam or certification (e.g., HTET, GATE, UGC NET, SSC, UPSC), and EVERY job/role/freelance/internship from the biodata AND uploaded images (especially LinkedIn/resume screenshots!).
+- Sort strictly chronologically from OLDEST to NEWEST by start date.
+- For each item, fill:
+  - "category":
+    * "education" -> schooling, degrees, diplomas, ongoing courses
+    * "work" -> full-time jobs, roles, internships, freelance stints
+    * "exam" -> qualified exams, certifications, eligibility tests (e.g., HTET, GATE, NET)
+    * "gap" -> ONLY when there is a clear, verifiable unallocated gap of ~6+ months or 1+ year between consecutive dated milestones where NO education or job was active (e.g., Mid-2018 – Jul 2019 between B.Tech and first job). NEVER invent a gap if dates are too vague to confirm one.
+  - "dateRange": ALWAYS preserve exact Month + Year whenever present in biodata or images (e.g., "Aug 2022 – Jul 2023", "Jul 2025 – Dec 2025", "Jan 2026 – Present", "2014 – 2018", "2021"). NEVER collapse "Jul 2025 – Dec 2025" into just "2025". Use "" only if no date is known at all.
+  - "duration": Exact duration whenever start and end dates are known (e.g., "4 yrs", "2 yrs", "6 mos", "1 yr", "~1 yr"). Use "" for single-year exams/milestones (like HTET 2021) or unknown durations.
+  - "title": Clear role, degree (with inline full form first time), exam name, or "Study / Career Gap". Keep plain text (no links in title).
+  - "organization": School, college, university, exam body, or company name (with grounded clickable Markdown link when applicable). Empty string "" for gaps.
+  - "location": Work city, college city, work mode (e.g., "Mumbai · Full-time", "Remote · Full-time", "Rohtak", "Distance / Open"), or "".
+  - "details": Optional crisp note such as scores/CGPA ("8.4 CGPA", "97% Non-Medical"), promotions & total company tenure ("Promoted at PROGIST · 3 yrs 5 mos total at PROGIST"), "Currently enrolled", or key context. Empty string "" if none.
+  - "parallelWith": Whenever an item's timeline GENUINELY OVERLAPS (by more than ~1 month) with another item in the list (e.g., pursuing M.A. Psychology 2021–2025 while working at CTG & PROGIST, qualifying HTET 2021 while working at CTG, or pursuing PGDCA 2025–2026 alongside PROGIST & Protectt.ai), write a short crisp label of what ran concurrently (e.g., "CTG & PROGIST jobs", "M.A. Psychology (IGNOU)", "PROGIST & Protectt.ai jobs"). Do NOT mark back-to-back sequential roles as parallel (e.g. ending Jun 2025 and starting Jul 2025 is sequential, NOT parallel). Use "" if nothing overlapped.
+- If a candidate had multiple roles/promotions at the same company, list EACH role as its own separate entry in oldest -> newest order so every role's exact dates and duration are visible at a glance.
+
+EXACT STRUCTURE FOR "timelineHighlights":
+- Include 0 to 3 concise Markdown bullets summarizing notable patterns across the timeline:
+  - If any items ran concurrently, add: "**Parallel / Overlapping:** <concise summary of which degrees/exams/jobs overlapped and when>"
+  - If there is a clear verified gap, add: "**Gap:** <concise summary of gap duration and between which milestones>"
+- If there are NO overlaps and NO verified gaps, return an empty array [].
+
 INLINE FULL FORMS (NO SEPARATE ABBREVIATIONS BOX):
-- Whenever ANY abbreviation, rank, degree, exam, or organization acronym appears (such as HFL, Sqn Ldr, IAF, SI, HC, KV, AFS, AWHO, NIT, IIT, DU, ECE, MECH, B.Tech, R&D, MNC, SBI, LPA, CGPA, NCR, PGT, JRF, SRF), write its FULL FORM clearly inline the first time it appears — e.g.:
-  - "Bachelor of Technology in Mechanical Engineering (B.Tech Mech)"
-  - "Research & Development (R&D)"
+- Whenever ANY abbreviation, rank, degree, exam, or organization acronym appears (such as HFL, Sqn Ldr, IAF, SI, HC, KV, AFS, AWHO, NIT, IIT, DU, ECE, MECH, B.Tech, PGDCA, HTET, PGT, IGNOU, R&D, MNC, SBI, LPA, CGPA, NCR, JRF, SRF), write its FULL FORM clearly inline the first time it appears — e.g.:
+  - "Bachelor of Technology (B.Tech) in Computer Science & Engineering"
   - "Honorary Flight Lieutenant (HFL), Indian Air Force (IAF)"
-  - "Squadron Leader (Sqn Ldr), Indian Air Force (IAF)"
-  - "16 Lakhs Per Annum (LPA)"
+  - "25 Lakhs Per Annum (LPA)"
 
 CLICKABLE MARKDOWN LINKS RULES (STRICTLY GROUNDED):
 - ONLY create clickable Markdown links [Display Text](https://...) for places, universities, schools, companies, ranks/posts, terms, or websites that are EXPLICITLY mentioned in the biodata text or uploaded biodata images. NEVER invent or add unmentioned places, colleges, or websites.
 - If an explicit URL is written in the biodata/images, link directly to that URL.
 - When an explicitly mentioned entity has NO raw URL written in the biodata, still make it helpful and clickable using reliable, non-breaking URLs:
   - Locations / Villages / Cities / Addresses -> Google Maps search link: https://www.google.com/maps/search/?api=1&query=<URL_ENCODED_PLACE>
-    Example: [Village Chharpura, Kurukshetra](https://www.google.com/maps/search/?api=1&query=Village+Chharpura+Kurukshetra)
   - Universities / Schools / Companies / Organizations -> Google info/official search link: https://www.google.com/search?q=<URL_ENCODED_ENTITY>
-    Example: [NIT Kurukshetra](https://www.google.com/search?q=NIT+Kurukshetra), [Boston Scientific Gurugram](https://www.google.com/search?q=Boston+Scientific+Gurugram)
-  - Unfamiliar Ranks / Posts / Terms (so family can tap to understand what it means) -> Google info link: https://www.google.com/search?q=<URL_ENCODED_MEANING_QUERY>
-    Example: [Honorary Flight Lieutenant (HFL)](https://www.google.com/search?q=Honorary+Flight+Lieutenant+Indian+Air+Force), [Squadron Leader (Sqn Ldr)](https://www.google.com/search?q=Squadron+Leader+Indian+Air+Force), [Radhaswami](https://www.google.com/search?q=Radha+Soami)
+  - Unfamiliar Ranks / Posts / Terms -> Google info link: https://www.google.com/search?q=<URL_ENCODED_MEANING_QUERY>
 - Use '+' for spaces inside query URLs and keep links clean (no raw unencoded spaces in URLs).
-- Do NOT link private people's names (candidate, father, mother) or everyday hobbies/words (like "Badminton" or "Reading"), and NEVER put links inside the two section headings ("**About <Candidate Name>**" and "**Family Background**").
+- Do NOT link private people's names (candidate, father, mother) or everyday hobbies/words (like "Reading"), and NEVER put links inside the two section headings ("**About <Candidate Name>**" and "**Family Background**").
 
 HOW TO USE UPLOADED IMAGES:
-- Carefully read any uploaded biodata screenshots, documents, or WhatsApp chat images and weave every factual detail, date, number, and place straight into the single summary above.
+- Carefully read any uploaded biodata screenshots, LinkedIn/resume screenshots, documents, or WhatsApp chat images and weave every factual detail, exact month-year date, duration, score, and place straight into the summary and timeline above.
 - Do NOT describe, elaborate on, or mention his personal portrait/casual photos at all, and do NOT add any "From Uploaded Images" heading.
 
 STRICT RULES:
-- Be 100% factual — never invent dates, salaries, or facts not present in the biodata or images, and never skip real dates, numbers, ranks, gotras, or key facts that ARE present.
-- Do NOT mention internal app tracking tags like "For Shweta", "For Suchita", "For Both", "Status", or "Not Required".
-- Keep formatting super readable on mobile: short crisp paragraphs or clean bullet lines ("• ") under **About <Name>** and **Family Background**.`;
+- Be 100% factual — never invent dates, salaries, gaps, or facts not present in the biodata or images, and never skip real dates, durations, ranks, gotras, or key facts that ARE present.
+- Do NOT mention internal app tracking tags like "For Shweta", "For Suchita", "For Both", "Status", or "Not Required".`;
+
+const TIMELINE_CATEGORY_ENUM = ['education', 'work', 'exam', 'gap'];
 
 const SUMMARY_SCHEMA = {
   type: 'object',
@@ -149,10 +174,65 @@ const SUMMARY_SCHEMA = {
     content: {
       type: 'string',
       description:
-        'Single unified chronological Markdown summary with **About <Name>** followed by **Family Background**, inline full forms, and grounded clickable Markdown links [label](https://...).',
+        'Unified Markdown summary containing **About <Name>** (crisp personal & current snapshot) followed by **Family Background**, with inline full forms and grounded clickable Markdown links [label](https://...).',
+    },
+    timeline: {
+      type: 'array',
+      description:
+        'Chronological (oldest to newest) education, exam, work, and clear gap entries with exact dates, durations, and overlap notes.',
+      items: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', enum: TIMELINE_CATEGORY_ENUM },
+          dateRange: {
+            type: 'string',
+            description: 'Exact date range preserving month & year when known, e.g. "Aug 2022 – Jul 2023" or "2014 – 2018"',
+          },
+          duration: {
+            type: 'string',
+            description: 'Exact duration e.g. "4 yrs", "2 yrs", "6 mos", "1 yr", or empty string if N/A',
+          },
+          title: {
+            type: 'string',
+            description: 'Degree/course, job role, exam name, or gap label (plain text, no links)',
+          },
+          organization: {
+            type: 'string',
+            description: 'University, school, company, or exam body (may include grounded Markdown link), or empty string',
+          },
+          location: {
+            type: 'string',
+            description: 'City, Remote, Full-time, Distance/Open, or empty string',
+          },
+          details: {
+            type: 'string',
+            description: 'Optional concise details like CGPA/%, promotion note, total tenure at company, or "Currently enrolled"',
+          },
+          parallelWith: {
+            type: 'string',
+            description: 'Short label of concurrent job/degree/exam if genuinely overlapping in time, else empty string',
+          },
+        },
+        required: [
+          'category',
+          'dateRange',
+          'duration',
+          'title',
+          'organization',
+          'location',
+          'details',
+          'parallelWith',
+        ],
+      },
+    },
+    timelineHighlights: {
+      type: 'array',
+      description:
+        '0 to 3 crisp summary bullets for Parallel/Overlapping periods and verified Gaps; empty array if none.',
+      items: { type: 'string' },
     },
   },
-  required: ['content'],
+  required: ['content', 'timeline', 'timelineHighlights'],
 };
 
 const PLACEHOLDER_VALUE_RE =
@@ -402,9 +482,9 @@ export async function generateCandidateSummaryWithGemini(record, mediaItems = []
     .slice(0, 8);
 
   const textPrompt = [
-    'Write the single unified chronological Overview summary (with inline full forms and grounded clickable Markdown links) using the LATEST ADMIN-EDITED STRUCTURED BIODATA below as the primary authoritative source of truth' +
+    'Prepare the structured Overview summary ("content") PLUS the oldest-to-newest "timeline" (preserving exact month-year dates, durations, promotions, gaps, and parallel/overlapping items) and "timelineHighlights", using the LATEST ADMIN-EDITED STRUCTURED BIODATA below as the primary authoritative source of truth' +
       (mediaBlocks.length > 0
-        ? `, supplemented ONLY with non-conflicting extra details/dates visible inside the ${mediaBlocks.length} attached biodata/chat image(s) (ignore personal portrait photos).`
+        ? `, supplemented ONLY with non-conflicting extra details, past roles, exact month-year dates, and durations visible inside the ${mediaBlocks.length} attached biodata/LinkedIn/chat image(s) (ignore personal portrait photos).`
         : '.'),
     'IMPORTANT: If ANY detail in ORIGINAL RAW TEXT or attached images conflicts with STRUCTURED BIODATA (especially address, current living city, family residence, workExperience, salary, education, or notes), strictly use ONLY the updated value from STRUCTURED BIODATA and completely omit the outdated value.',
     '',
@@ -430,9 +510,40 @@ export async function generateCandidateSummaryWithGemini(record, mediaItems = []
     schema: SUMMARY_SCHEMA,
   });
 
+  const timeline = (Array.isArray(data?.timeline) ? data.timeline : [])
+    .map((item) => {
+      const rawCat = typeof item?.category === 'string' ? item.category.trim().toLowerCase() : 'work';
+      const category = TIMELINE_CATEGORY_ENUM.includes(rawCat) ? rawCat : 'work';
+      const dateRange = cleanStr(item?.dateRange);
+      const duration = cleanStr(item?.duration);
+      const title = cleanStr(item?.title);
+      const organization = cleanStr(item?.organization);
+      const location = cleanStr(item?.location);
+      const details = cleanStr(item?.details);
+      const parallelWith = cleanStr(item?.parallelWith);
+      if (!title && !organization && !dateRange) return null;
+      return {
+        category,
+        dateRange,
+        ...(duration ? { duration } : {}),
+        title: title || organization || (category === 'gap' ? 'Gap' : 'Milestone'),
+        ...(organization ? { organization } : {}),
+        ...(location ? { location } : {}),
+        ...(details ? { details } : {}),
+        ...(parallelWith ? { parallelWith } : {}),
+      };
+    })
+    .filter(Boolean);
+
+  const timelineHighlights = (Array.isArray(data?.timelineHighlights) ? data.timelineHighlights : [])
+    .map((line) => cleanStr(line))
+    .filter(Boolean);
+
   return {
     summary: {
       content: cleanStr(data?.content),
+      ...(timeline.length > 0 ? { timeline } : {}),
+      ...(timelineHighlights.length > 0 ? { timelineHighlights } : {}),
       generatedAt: new Date().toISOString(),
       model,
     },
