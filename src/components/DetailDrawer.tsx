@@ -29,16 +29,19 @@ import {
   Share2,
   FileDown,
   Download,
+  AlertTriangle,
 } from 'lucide-react';
 import { api, compressImageFile } from '../api';
 import type {
   BiodataRecord,
+  FamilyBiodata,
   ForPerson,
   PlatformKey,
   ProfileLinks,
   SmartQueriesResponse,
   TrackingStatus,
 } from '../types';
+import { findFlaggedGotras, splitTextByFlaggedGotras } from '../utils/gotraFlags';
 import {
   FOR_PERSON_OPTIONS,
   ForPersonBadge,
@@ -73,6 +76,7 @@ export type DrawerTab = 'biodata' | 'profiles' | 'finder' | 'notes';
 interface DetailDrawerProps {
   record: BiodataRecord | null;
   isAdmin: boolean;
+  familyProfiles?: FamilyBiodata[];
   initialTab?: DrawerTab;
   onClose: () => void;
   onUpdated: (record: BiodataRecord, toastMsg?: string) => void;
@@ -85,6 +89,7 @@ const PLATFORMS: PlatformKey[] = ['linkedin', 'facebook', 'instagram', 'google']
 export const DetailDrawer: React.FC<DetailDrawerProps> = ({
   record,
   isAdmin,
+  familyProfiles,
   initialTab = 'biodata',
   onClose,
   onUpdated,
@@ -412,6 +417,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
 
   const photos = record.photos || [];
   const firstPhoto = photos[0] || null;
+  const flaggedGotras = findFlaggedGotras(record.gotrasToAvoid, familyProfiles);
   const savedPlatforms = PLATFORMS.filter((p) => Boolean(record.profiles?.[p]));
   const totalCandidates = isAdmin
     ? PLATFORMS.reduce((sum, p) => sum + (record.discoveredCandidates?.[p]?.length || 0), 0)
@@ -465,6 +471,15 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                   <StatusPill value={record.status} />
                   <ForPersonBadge value={record.forPerson} />
                 </>
+              )}
+              {flaggedGotras.length > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800 border border-red-300"
+                  title="Matches family gotra to avoid"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                  Same Gotra: {flaggedGotras.join(', ')}
+                </span>
               )}
             </div>
 
@@ -624,6 +639,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                   <AiSummarySection
                     record={record}
                     isAdmin={isAdmin}
+                    familyProfiles={familyProfiles}
                     onUpdated={onUpdated}
                     onToast={onToast}
                   />
@@ -675,7 +691,10 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
                     <InfoRow label="Mother" value={record.mother} full />
                     <InfoRow label="Siblings" value={record.sibling} full />
                     <InfoRow label="Preference" value={record.preference} full />
-                    <InfoRow label="Gotras" value={record.gotrasToAvoid} full highlight />
+                    <GotrasInfoRow
+                      value={record.gotrasToAvoid}
+                      familyProfiles={familyProfiles}
+                    />
                   </InfoSection>
 
                   <InfoSection
@@ -1604,6 +1623,69 @@ const InfoSection: React.FC<{
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">{children}</div>
   </div>
 );
+
+const GotrasInfoRow: React.FC<{
+  value?: string;
+  familyProfiles?: FamilyBiodata[];
+}> = ({ value, familyProfiles }) => {
+  const flagged = findFlaggedGotras(value, familyProfiles);
+
+  if (!value) {
+    return <InfoRow label="Gotras" value="" full />;
+  }
+
+  if (flagged.length === 0) {
+    return (
+      <div className="sm:col-span-2">
+        <span className="block text-xs font-medium text-slate-400">Gotras</span>
+        <span className="inline-block text-sm sm:text-[15px] leading-relaxed mt-1 text-slate-800 font-medium bg-slate-100/80 border border-slate-200/80 px-2.5 py-1 rounded-lg">
+          {value}
+        </span>
+      </div>
+    );
+  }
+
+  const segments = splitTextByFlaggedGotras(value, familyProfiles);
+
+  return (
+    <div className="sm:col-span-2">
+      <span className="block text-xs font-medium text-slate-400 mb-1">Gotras</span>
+      <div className="rounded-xl border-2 border-red-400 bg-red-50/95 p-3 space-y-2 shadow-2xs">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-800">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            Same Gotra Flagged
+          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {flagged.map((g) => (
+              <span
+                key={g}
+                className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-bold shadow-2xs"
+              >
+                {g}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="text-sm sm:text-[15px] leading-relaxed text-red-950 font-medium">
+          {segments.map((seg, idx) =>
+            seg.flagged ? (
+              <mark
+                key={idx}
+                className="bg-red-600 text-white font-bold px-1.5 py-0.5 rounded-md mx-0.5 shadow-2xs"
+                title={`Matches family gotra (${seg.canonical || seg.text})`}
+              >
+                {seg.text}
+              </mark>
+            ) : (
+              <React.Fragment key={idx}>{seg.text}</React.Fragment>
+            )
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const InfoRow: React.FC<{
   label: string;

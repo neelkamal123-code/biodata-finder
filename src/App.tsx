@@ -22,8 +22,10 @@ import {
   X,
   Share2,
   Link2,
+  AlertTriangle,
 } from 'lucide-react';
 import { api } from './api';
+import { findFlaggedGotras } from './utils/gotraFlags';
 import type {
   BiodataRecord,
   FamilyBiodata,
@@ -1096,6 +1098,7 @@ export function App() {
                           {filteredRecords.map((r) => {
                             const photoCount = r.photos?.length || 0;
                             const isNotRequired = r.status === 'Not Required';
+                            const flaggedGotras = findFlaggedGotras(r.gotrasToAvoid, familyProfiles);
                             return (
                               <tr
                                 key={r.id}
@@ -1135,8 +1138,17 @@ export function App() {
                                       .filter(Boolean)
                                       .join(' • ')}
                                   </div>
-                                  <div className="mt-1.5">
+                                  <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
                                     <ForPersonBadge value={r.forPerson} />
+                                    {flaggedGotras.length > 0 && (
+                                      <span
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800 border border-red-300"
+                                        title={`Matches family gotra: ${flaggedGotras.join(', ')}`}
+                                      >
+                                        <AlertTriangle className="w-3 h-3 text-red-600 shrink-0" />
+                                        Gotra: {flaggedGotras.join(', ')}
+                                      </span>
+                                    )}
                                   </div>
                                 </td>
                                 <td className="py-3.5 px-4 align-top max-w-[280px]">
@@ -1262,6 +1274,7 @@ export function App() {
                     const coverPhoto = r.photos?.[0];
                     const isNotRequired = r.status === 'Not Required';
                     const cardLocation = getDisplayLocation(r);
+                    const flaggedGotras = findFlaggedGotras(r.gotrasToAvoid, familyProfiles);
 
                     return (
                       <div
@@ -1387,7 +1400,16 @@ export function App() {
                               </>
                             )}
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                            {flaggedGotras.length > 0 && (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300 text-[11px] font-bold"
+                                title={`Matches family gotra: ${flaggedGotras.join(', ')}`}
+                              >
+                                <AlertTriangle className="w-3 h-3 text-red-600 shrink-0" />
+                                {flaggedGotras.join(', ')}
+                              </span>
+                            )}
                             {photoCount > 0 && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
                                 <Camera className="w-3 h-3 text-indigo-500" />
@@ -1426,6 +1448,7 @@ export function App() {
       <DetailDrawer
         record={selectedRecord}
         isAdmin={isAdmin}
+        familyProfiles={familyProfiles}
         initialTab={drawerTab}
         onClose={closeDrawer}
         onUpdated={handleRecordUpdated}

@@ -148,15 +148,14 @@ INLINE FULL FORMS (NO SEPARATE ABBREVIATIONS BOX):
   - "Honorary Flight Lieutenant (HFL), Indian Air Force (IAF)"
   - "25 Lakhs Per Annum (LPA)"
 
-CLICKABLE MARKDOWN LINKS RULES (STRICTLY GROUNDED):
-- ONLY create clickable Markdown links [Display Text](https://...) for places, universities, schools, companies, ranks/posts, terms, or websites that are EXPLICITLY mentioned in the biodata text or uploaded biodata images. NEVER invent or add unmentioned places, colleges, or websites.
-- If an explicit URL is written in the biodata/images, link directly to that URL.
-- When an explicitly mentioned entity has NO raw URL written in the biodata, still make it helpful and clickable using reliable, non-breaking URLs:
-  - Locations / Villages / Cities / Addresses -> Google Maps search link: https://www.google.com/maps/search/?api=1&query=<URL_ENCODED_PLACE>
-  - Universities / Schools / Companies / Organizations -> Google info/official search link: https://www.google.com/search?q=<URL_ENCODED_ENTITY>
-  - Unfamiliar Ranks / Posts / Terms -> Google info link: https://www.google.com/search?q=<URL_ENCODED_MEANING_QUERY>
-- Use '+' for spaces inside query URLs and keep links clean (no raw unencoded spaces in URLs).
-- Do NOT link private people's names (candidate, father, mother) or everyday hobbies/words (like "Reading"), and NEVER put links inside the two section headings ("**About <Candidate Name>**" and "**Family Background**").
+CLICKABLE MARKDOWN LINKS RULES (STRICT — NO REDUNDANT LINKS):
+- NEVER put ANY link inside section headings ("**About <Candidate Name>**" and "**Family Background**") or inside "timeline[].title". Headings must ALWAYS be plain text like **About Parikshit** or **About Raman Tehlan** — NEVER **About [Parikshit](https://...)**.
+- NEVER link private people's names (candidate, father, mother, siblings, relatives), gotras, caste/religion, times (e.g. "4:05 PM"), dates, ages, heights, phone numbers, blood groups, salaries/packages (e.g. "70 LPA", "25 LPA", "LPA"), common degrees/boards/acronyms (e.g. B.Tech, M.Tech, MBA, MBBS, B.Sc, M.Sc, M.A., PGDCA, CBSE, NCR, MNC, R&D), or generic phrases (e.g. "Central Government Job", "Homemaker", "Reading", "Business").
+- ONLY create clickable Markdown links [Display Text](https://...) when genuinely helpful for an entity EXPLICITLY mentioned in the biodata or images:
+  - Explicit URL written in the biodata/images -> link directly to that URL.
+  - Specific Locations / Villages / Cities / Addresses -> Google Maps link: https://www.google.com/maps/search/?api=1&query=<URL_ENCODED_PLACE>
+  - Specific Companies / Employers / Universities / Colleges / Schools / Specialized Govt Departments or Uncommon Ranks (e.g. Boston Scientific, NIT Kurukshetra, IMD, Honorary Flight Lieutenant) -> Google info link: https://www.google.com/search?q=<URL_ENCODED_ENTITY>
+- Use '+' for spaces inside query URLs (no raw unencoded spaces in URLs). NEVER invent unmentioned places, colleges, or websites.
 
 HOW TO USE UPLOADED IMAGES:
 - Carefully read any uploaded biodata screenshots, LinkedIn/resume screenshots, documents, or WhatsApp chat images and weave every factual detail, exact month-year date, duration, score, and place straight into the summary and timeline above.
@@ -539,17 +538,152 @@ export async function generateCandidateSummaryWithGemini(record, mediaItems = []
     .map((line) => cleanStr(line))
     .filter(Boolean);
 
+  const rawSummary = {
+    content: cleanStr(data?.content),
+    ...(timeline.length > 0 ? { timeline } : {}),
+    ...(timelineHighlights.length > 0 ? { timelineHighlights } : {}),
+    generatedAt: new Date().toISOString(),
+    model,
+  };
+
   return {
-    summary: {
-      content: cleanStr(data?.content),
-      ...(timeline.length > 0 ? { timeline } : {}),
-      ...(timelineHighlights.length > 0 ? { timelineHighlights } : {}),
-      generatedAt: new Date().toISOString(),
-      model,
-    },
+    summary: sanitizeAiSummaryOutput(rawSummary, record),
     imagesAnalyzed: mediaBlocks.length,
     model,
   };
+}
+
+const GENERIC_GOOGLE_LINK_RE =
+  /^(?:b\.?tech|m\.?tech|b\.?e\.?|m\.?e\.?|b\.?sc|m\.?sc|b\.?com|m\.?com|b\.?a\.?|m\.?a\.?|bba|mba|bca|mca|mbbs|md|ms|ph\.?d\.?|b\.?ed|m\.?ed|pgdca|ca|cs|llb|llm|10th|12th|schooling|graduation|post\s*graduation|diploma|bachelor\s+of\s+[\w\s.&()-]+|master\s+of\s+[\w\s.&()-]+|post\s+graduate\s+diploma[\w\s.&()-]*|cbse|icse|central\s+board\s+of\s+secondary\s+education[\w\s()]*|ncr|national\s+capital\s+region[\w\s()]*|mnc|multi[- ]?national\s+corporation[\w\s()]*|r\s*&\s*d|research\s+and\s+development|lpa|lakhs?\s+per\s+annum[\w\s()]*|ctc|central\s+government\s+job|state\s+government\s+job|government\s+job|private\s+job|homemaker|housewife|business|farming|agriculture|retired|single|never\s+married|unmarried|hindu|jat|vegetarian|non[- ]?vegetarian|teetotaller|software\s+engineer|full[- ]?time|remote)$/i;
+
+const HONORIFIC_PERSON_RE =
+  /^(?:mr\.?|mrs\.?|ms\.?|shri|smt\.?|late|capt\.?|col\.?|maj\.?|sub\.?|dr\.?)\s+[a-z][a-z.\s-]{1,40}$/i;
+
+const TIME_SALARY_NUM_RE =
+  /^(?:\d{1,2}[:.]\d{2}\s*(?:am|pm)?|\d+(?:\.\d+)?\s*(?:lpa|lakhs?(?:\s+per\s+annum)?|cr|crore|yrs?|years?|mos?|months?|ft|cm|kg)\b.*|\d+'\d+"?|₹[\d,.\s]+.*|\+?91[\d\s-]+|\d{10})$/i;
+
+function extractRecordSkipTokens(record) {
+  const skip = new Set();
+  const addPhrase = (val) => {
+    const s = String(val || '').trim();
+    if (!s) return;
+    const norm = s.toLowerCase().replace(/\s+/g, ' ');
+    if (norm.length >= 2) skip.add(norm);
+    // Strip honorific prefixes like "Mr.", "Dr.", "CA"
+    const stripped = norm.replace(/^(?:mr|mrs|ms|shri|smt|late|dr|ca|er)\.?\s+/i, '').trim();
+    if (stripped.length >= 2) skip.add(stripped);
+  };
+
+  // Candidate name
+  addPhrase(record?.name);
+
+  // Extract parent name portion before comma / parenthesis / dash / occupation
+  for (const field of [record?.father, record?.mother]) {
+    const raw = String(field || '')
+      .trim()
+      .replace(/^(?:father(?:'s)?|mother(?:'s)?|name)\s*[:=\-–—]+\s*/i, '');
+    if (!raw) continue;
+    const namePart = raw.split(/[,(\-–—|:;]/)[0]?.trim();
+    if (namePart && namePart.split(/\s+/).length <= 5) {
+      addPhrase(namePart);
+    }
+  }
+
+  // Extract gotra words
+  const gotraText = String(record?.gotrasToAvoid || '')
+    .replace(/\b(?:self|father|mother|dadi|nani|grand\s*mother|grandmother|gotra|gotras|avoid|caste|hindu|jat|profile|lists|not|specified|and|or)\b/gi, ' ');
+  for (const tok of gotraText.split(/[^a-zA-Z]+/)) {
+    if (tok && tok.length >= 3) {
+      skip.add(tok.toLowerCase());
+    }
+  }
+
+  return skip;
+}
+
+function isRedundantGoogleSearchLink(label, url, skipTokens) {
+  if (!/^https?:\/\/(?:www\.)?google\.com\/search\b/i.test(url)) return false;
+
+  const cleanLabel = String(label || '').trim();
+  const normLabel = cleanLabel.toLowerCase().replace(/\s+/g, ' ');
+  const strippedLabel = normLabel.replace(/^(?:mr|mrs|ms|shri|smt|late|dr|ca|er)\.?\s+/i, '').trim();
+
+  if (!normLabel) return true;
+  if (skipTokens.has(normLabel) || skipTokens.has(strippedLabel)) return true;
+
+  // Query explicitly searching for a gotra or salary
+  if (/[?&]q=[^&]*(?:\bgotra\b|\bsalary\b|\blpa\b)/i.test(url)) return true;
+
+  if (TIME_SALARY_NUM_RE.test(cleanLabel)) return true;
+  if (GENERIC_GOOGLE_LINK_RE.test(cleanLabel)) return true;
+  if (/\blpa\b|lakhs?\s+per\s+annum/i.test(cleanLabel)) return true;
+  if (HONORIFIC_PERSON_RE.test(cleanLabel) && !/\b(?:hospital|clinic|college|school|university|institute)\b/i.test(cleanLabel)) {
+    return true;
+  }
+
+  return false;
+}
+
+function stripAllMarkdownLinks(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1');
+}
+
+function sanitizeInlineLinks(text, skipTokens) {
+  if (typeof text !== 'string' || !text) return '';
+  return text.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (_full, label, rawUrl) => {
+    const cleanUrl = String(rawUrl || '').trim().replace(/\s+/g, '+');
+    if (isRedundantGoogleSearchLink(label, cleanUrl, skipTokens)) {
+      return label;
+    }
+    return `[${label}](${cleanUrl})`;
+  });
+}
+
+function sanitizeSummaryContentMarkdown(content, skipTokens) {
+  if (typeof content !== 'string' || !content) return '';
+  return content
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((rawLine) => {
+      const trimmed = rawLine.trim();
+      // Never allow ANY links inside markdown headings or standalone bold headings (**About ...**, **Family Background**)
+      if (/^#{1,3}\s+/.test(trimmed) || /^\*\*[^*]+\*\*:?$/.test(trimmed)) {
+        return stripAllMarkdownLinks(rawLine);
+      }
+      return sanitizeInlineLinks(rawLine, skipTokens);
+    })
+    .join('\n')
+    .trim();
+}
+
+export function sanitizeAiSummaryOutput(summary, record) {
+  if (!summary || typeof summary !== 'object') return summary;
+  const skipTokens = extractRecordSkipTokens(record);
+
+  const next = {
+    ...summary,
+    content: sanitizeSummaryContentMarkdown(summary.content || '', skipTokens),
+  };
+
+  if (Array.isArray(summary.timeline)) {
+    next.timeline = summary.timeline.map((item) => ({
+      ...item,
+      title: stripAllMarkdownLinks(item.title || '').trim(),
+      ...(item.organization ? { organization: sanitizeInlineLinks(item.organization, skipTokens) } : {}),
+      ...(item.location ? { location: sanitizeInlineLinks(item.location, skipTokens) } : {}),
+      ...(item.details ? { details: sanitizeInlineLinks(item.details, skipTokens) } : {}),
+      ...(item.parallelWith ? { parallelWith: sanitizeInlineLinks(item.parallelWith, skipTokens) } : {}),
+    }));
+  }
+
+  if (Array.isArray(summary.timelineHighlights)) {
+    next.timelineHighlights = summary.timelineHighlights.map((h) =>
+      sanitizeInlineLinks(h, skipTokens)
+    );
+  }
+
+  return next;
 }
 
 /* ============================================================================

@@ -19,6 +19,7 @@ import {
   Plus,
   ArrowUp,
   ArrowDown,
+  AlertTriangle,
 } from 'lucide-react';
 import { api } from '../api';
 import type {
@@ -26,11 +27,14 @@ import type {
   AiTimelineCategory,
   AiTimelineEntry,
   BiodataRecord,
+  FamilyBiodata,
 } from '../types';
+import { findFlaggedGotras, splitTextByFlaggedGotras } from '../utils/gotraFlags';
 
 interface AiSummarySectionProps {
   record: BiodataRecord;
   isAdmin: boolean;
+  familyProfiles?: FamilyBiodata[];
   onUpdated: (record: BiodataRecord, toastMsg?: string) => void;
   onToast: (msg: string) => void;
 }
@@ -82,6 +86,7 @@ function cloneTimeline(items: AiTimelineEntry[] | undefined): AiTimelineEntry[] 
 export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
   record,
   isAdmin,
+  familyProfiles,
   onUpdated,
   onToast,
 }) => {
@@ -156,6 +161,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
               text={unifiedText}
               timeline={timeline}
               timelineHighlights={timelineHighlights}
+              familyProfiles={familyProfiles}
             />
           </div>
         )}
@@ -664,6 +670,7 @@ export const AiSummarySection: React.FC<AiSummarySectionProps> = ({
               text={unifiedText}
               timeline={timeline}
               timelineHighlights={timelineHighlights}
+              familyProfiles={familyProfiles}
             />
           )}
         </div>
@@ -680,16 +687,17 @@ const UnifiedSummaryDisplay: React.FC<{
   text: string;
   timeline: AiTimelineEntry[];
   timelineHighlights: string[];
-}> = ({ text, timeline, timelineHighlights }) => {
+  familyProfiles?: FamilyBiodata[];
+}> = ({ text, timeline, timelineHighlights, familyProfiles }) => {
   if (timeline.length === 0) {
-    return <RichSummaryContent text={text} />;
+    return <RichSummaryContent text={text} familyProfiles={familyProfiles} />;
   }
 
   const { beforeFamily, familySection } = splitSummaryBeforeFamily(text);
 
   return (
     <div className="space-y-4 break-words">
-      {beforeFamily && <RichSummaryContent text={beforeFamily} />}
+      {beforeFamily && <RichSummaryContent text={beforeFamily} familyProfiles={familyProfiles} />}
       <EducationCareerTimeline
         items={timeline}
         highlights={timelineHighlights}
@@ -697,7 +705,7 @@ const UnifiedSummaryDisplay: React.FC<{
       />
       {familySection && (
         <div className="pt-3 border-t border-slate-100">
-          <RichSummaryContent text={familySection} />
+          <RichSummaryContent text={familySection} familyProfiles={familyProfiles} />
         </div>
       )}
     </div>
@@ -858,7 +866,37 @@ const EducationCareerTimeline: React.FC<{
  * SAFE MARKDOWN-LITE RENDERER (Bold, Headings, Bullets, and Clickable HTTPS Links)
  * ========================================================================== */
 
-function renderInlineTokens(line: string, keyPrefix: string, depth = 0): React.ReactNode[] {
+function renderPlainWithGotraHighlight(
+  text: string,
+  keyPrefix: string,
+  highlightGotras: boolean,
+  familyProfiles?: FamilyBiodata[]
+): React.ReactNode {
+  if (!highlightGotras || !text) return text;
+  const segments = splitTextByFlaggedGotras(text, familyProfiles);
+  if (!segments.some((s) => s.flagged)) return text;
+  return segments.map((seg, idx) =>
+    seg.flagged ? (
+      <mark
+        key={`${keyPrefix}-g-${idx}`}
+        className="bg-red-600 text-white font-bold px-1.5 py-0.5 rounded-md mx-0.5 shadow-2xs"
+        title={`Matches family gotra (${seg.canonical || seg.text})`}
+      >
+        {seg.text}
+      </mark>
+    ) : (
+      <React.Fragment key={`${keyPrefix}-t-${idx}`}>{seg.text}</React.Fragment>
+    )
+  );
+}
+
+function renderInlineTokens(
+  line: string,
+  keyPrefix: string,
+  depth = 0,
+  highlightGotras = false,
+  familyProfiles?: FamilyBiodata[]
+): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   // Matches [Link Label](https://...) (supporting balanced parens in URLs) OR **bold text**
   const tokenRegex =
@@ -869,7 +907,14 @@ function renderInlineTokens(line: string, keyPrefix: string, depth = 0): React.R
 
   while ((match = tokenRegex.exec(line)) !== null) {
     if (match.index > lastIndex) {
-      nodes.push(line.slice(lastIndex, match.index));
+      nodes.push(
+        renderPlainWithGotraHighlight(
+          line.slice(lastIndex, match.index),
+          `${keyPrefix}-pre-${partIdx++}`,
+          highlightGotras,
+          familyProfiles
+        )
+      );
     }
 
     if (match[1] && match[2]) {
@@ -883,7 +928,14 @@ function renderInlineTokens(line: string, keyPrefix: string, depth = 0): React.R
           rel="noopener noreferrer"
           className="inline-flex items-baseline gap-0.5 font-medium text-indigo-700 underline decoration-indigo-300 underline-offset-2 hover:text-indigo-900 hover:decoration-indigo-600 break-words"
         >
-          <span>{label}</span>
+          <span>
+            {renderPlainWithGotraHighlight(
+              label,
+              `${keyPrefix}-ll-${partIdx}`,
+              highlightGotras,
+              familyProfiles
+            )}
+          </span>
           <ExternalLink className="w-3 h-3 inline shrink-0 translate-y-[1px] opacity-75" />
         </a>
       );
@@ -892,8 +944,19 @@ function renderInlineTokens(line: string, keyPrefix: string, depth = 0): React.R
       nodes.push(
         <strong key={`${keyPrefix}-b-${partIdx++}`} className="font-semibold text-slate-900">
           {depth < 2 && inner.includes('](')
-            ? renderInlineTokens(inner, `${keyPrefix}-b-${partIdx}`, depth + 1)
-            : inner}
+            ? renderInlineTokens(
+                inner,
+                `${keyPrefix}-b-${partIdx}`,
+                depth + 1,
+                highlightGotras,
+                familyProfiles
+              )
+            : renderPlainWithGotraHighlight(
+                inner,
+                `${keyPrefix}-bi-${partIdx}`,
+                highlightGotras,
+                familyProfiles
+              )}
         </strong>
       );
     }
@@ -902,13 +965,23 @@ function renderInlineTokens(line: string, keyPrefix: string, depth = 0): React.R
   }
 
   if (lastIndex < line.length) {
-    nodes.push(line.slice(lastIndex));
+    nodes.push(
+      renderPlainWithGotraHighlight(
+        line.slice(lastIndex),
+        `${keyPrefix}-tail-${partIdx++}`,
+        highlightGotras,
+        familyProfiles
+      )
+    );
   }
 
   return nodes;
 }
 
-const RichSummaryContent: React.FC<{ text: string }> = ({ text }) => {
+const RichSummaryContent: React.FC<{ text: string; familyProfiles?: FamilyBiodata[] }> = ({
+  text,
+  familyProfiles,
+}) => {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const elements: React.ReactNode[] = [];
   let bulletBuffer: string[] = [];
@@ -917,11 +990,28 @@ const RichSummaryContent: React.FC<{ text: string }> = ({ text }) => {
     if (bulletBuffer.length === 0) return;
     elements.push(
       <ul key={key} className="space-y-1.5 pl-4 list-disc marker:text-indigo-400">
-        {bulletBuffer.map((item, i) => (
-          <li key={i} className="text-sm text-slate-800 leading-relaxed">
-            {renderInlineTokens(item, `${key}-li-${i}`)}
-          </li>
-        ))}
+        {bulletBuffer.map((item, i) => {
+          const isGotraLine = /\bgotras?\b/i.test(item);
+          const flagged = isGotraLine ? findFlaggedGotras(item, familyProfiles) : [];
+          return (
+            <li
+              key={i}
+              className={`text-sm leading-relaxed ${
+                flagged.length > 0
+                  ? 'text-red-950 bg-red-50/90 border border-red-300 rounded-lg px-2.5 py-1.5 -ml-2 list-none'
+                  : 'text-slate-800'
+              }`}
+            >
+              {flagged.length > 0 && (
+                <span className="inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 rounded-full bg-red-100 border border-red-300 text-[10px] font-bold uppercase tracking-wide text-red-800 align-middle">
+                  <AlertTriangle className="w-3 h-3 text-red-600 shrink-0" />
+                  Same Gotra
+                </span>
+              )}
+              {renderInlineTokens(item, `${key}-li-${i}`, 0, isGotraLine, familyProfiles)}
+            </li>
+          );
+        })}
       </ul>
     );
     bulletBuffer = [];
@@ -948,6 +1038,7 @@ const RichSummaryContent: React.FC<{ text: string }> = ({ text }) => {
     const standaloneBold = line.match(/^\*\*([^*]+)\*\*:?$/);
     if (mdHeading || standaloneBold) {
       const headingText = (mdHeading ? mdHeading[1] : standaloneBold![1])
+        .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, '$1')
         .replace(/\*\*/g, '')
         .trim();
       elements.push(
@@ -963,9 +1054,10 @@ const RichSummaryContent: React.FC<{ text: string }> = ({ text }) => {
       return;
     }
 
+    const isGotraLine = /\bgotras?\b/i.test(line);
     elements.push(
       <p key={`p-${idx}`} className="text-sm text-slate-800 leading-relaxed">
-        {renderInlineTokens(line, `p-${idx}`)}
+        {renderInlineTokens(line, `p-${idx}`, 0, isGotraLine, familyProfiles)}
       </p>
     );
   });
